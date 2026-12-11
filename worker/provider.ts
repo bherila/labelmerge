@@ -66,6 +66,8 @@ export interface ProviderIdentity {
   sub: string
   name: string
   email: string
+  /** True only when the provider says this person proved they receive mail at `email`. */
+  emailVerified: boolean
   credentialVersion: number
   recoveryEpoch: number
 }
@@ -88,6 +90,7 @@ export async function fetchIdentity(config: ProviderConfig, accessToken: string)
     sub,
     name: typeof body.name === 'string' ? body.name.slice(0, 200) : '',
     email: typeof body.email === 'string' ? body.email.slice(0, 320) : '',
+    emailVerified: body.email_verified === true,
     credentialVersion,
     recoveryEpoch,
   }

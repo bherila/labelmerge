@@ -87,7 +87,7 @@ export function safeReturnPath(value: string | null | undefined): string {
   return value.length > 512 ? '/' : value
 }
 
-export const MAX_BODY_BYTES = 512 * 1024
+export const MAX_BODY_BYTES = 1536 * 1024
 
 export async function readJson(request: Request): Promise<unknown> {
   if (!(request.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json')) {

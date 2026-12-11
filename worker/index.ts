@@ -5,7 +5,8 @@ import * as lists from './lists'
 import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
 
-const LIST_PATH = /^\/api\/lists\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy)?$`)
 
 function withCookie(response: Response, setCookie: string | null): Response {
   if (setCookie === null) {
@@ -26,7 +27,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (auth.kind === 'unavailable') {
       return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
     }
-    const user = auth.kind === 'user' ? { name: auth.session.name, email: auth.session.email } : null
+    const user = auth.kind === 'user' ? { subject: auth.session.sub, name: auth.session.name, email: auth.session.email } : null
 
     return withCookie(json({ signInAvailable: config !== null, user }), auth.setCookie)
   }
@@ -47,18 +48,22 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return withCookie(error(401, 'unauthenticated', 'Sign in to use saved lists.'), auth.setCookie)
   }
   const subject = auth.session.sub
-  const id = LIST_PATH.exec(path)?.[1]
+  const match = LIST_PATH.exec(path)
+  const id = match?.[1]
+  const action = match?.[2]
 
   let response: Response
   if (path === '/api/lists' && method === 'GET') {
     response = await lists.index(env.DB, subject)
   } else if (path === '/api/lists' && method === 'POST') {
     response = await lists.create(env.DB, subject, await readJson(request))
-  } else if (id && method === 'GET') {
+  } else if (id && action === '/copy' && method === 'POST') {
+    response = await lists.copy(env.DB, subject, id, await readJson(request))
+  } else if (id && !action && method === 'GET') {
     response = await lists.show(env.DB, subject, id)
-  } else if (id && method === 'PUT') {
+  } else if (id && !action && method === 'PATCH') {
     response = await lists.update(env.DB, subject, id, await readJson(request))
-  } else if (id && method === 'DELETE') {
+  } else if (id && !action && method === 'DELETE') {
     response = await lists.destroy(env.DB, subject, id)
   } else {
     response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')

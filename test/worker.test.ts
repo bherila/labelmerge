@@ -39,7 +39,7 @@ beforeEach(() => {
   env = makeEnv()
   provider = {
     status: { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 },
-    identity: { sub: '42', name: 'Jane Doe', email: 'jane@example.test', credential_version: 3, recovery_epoch: 1 },
+    identity: { sub: '42', name: 'Jane Doe', email: 'jane@example.test', email_verified: true, credential_version: 3, recovery_epoch: 1 },
     tombstones: [],
     acknowledged: [],
     calls: [],
@@ -107,7 +107,7 @@ function cookiesFrom(response: Response): Record<string, string> {
 
 async function sessionFor(overrides: Partial<Session> = {}): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
-  const session: Session = { sub: '42', name: 'Jane Doe', email: 'jane@example.test', cv: 3, re: 1, iat: now, exp: now + 3600, chk: now, ...overrides }
+  const session: Session = { sub: '42', name: 'Jane Doe', email: 'jane@example.test', ev: true, cv: 3, re: 1, iat: now, exp: now + 3600, chk: now, ...overrides }
 
   return `__Host-labelmerge_session=${await seal(SECRET, 'session.v1', session)}`
 }
@@ -139,7 +139,9 @@ describe('sign-in', () => {
     expect(response.headers.get('Location')).toBe('/lists')
     expect(cookie).toBeDefined()
     const me = await (await call('/api/me', { cookie })).json()
-    expect(me).toEqual({ signInAvailable: true, user: { name: 'Jane Doe', email: 'jane@example.test' } })
+    expect(me).toEqual({ signInAvailable: true, user: { subject: '42', name: 'Jane Doe', email: 'jane@example.test' } })
+    const person = await env.DB.prepare('SELECT name, email, email_verified FROM people WHERE subject = ?').bind('42').first()
+    expect(person).toEqual({ name: 'Jane Doe', email: 'jane@example.test', email_verified: 1 })
   })
 
   it.each([
@@ -221,63 +223,196 @@ describe('provider status', () => {
 
   it('checks before every write, however recent the last answer', async () => {
     provider.status = { contract_version: 1, active: false, recovery_epoch: 1 }
-    const response = await call('/api/lists', { method: 'POST', cookie: await sessionFor(), body: JSON.stringify({ name: 'x', addresses: '', settings: {} }) })
+    const response = await call('/api/lists', { method: 'POST', cookie: await sessionFor(), body: JSON.stringify({ name: 'x', entries: [] }) })
     expect(response.status).toBe(401)
     expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
   })
 
   it('ignores a session cookie signed with another key or for another purpose', async () => {
     const now = Math.floor(Date.now() / 1000)
-    const forged = await seal('another-secret-that-is-also-long-enough-000000', 'session.v1', { sub: '42', name: '', email: '', cv: 3, re: 1, iat: now, exp: now + 60, chk: now })
-    const reused = await seal(SECRET, 'signin.v1', { sub: '42', name: '', email: '', cv: 3, re: 1, iat: now, exp: now + 60, chk: now })
+    const forged = await seal('another-secret-that-is-also-long-enough-000000', 'session.v1', { sub: '42', name: '', email: '', ev: true, cv: 3, re: 1, iat: now, exp: now + 60, chk: now })
+    const reused = await seal(SECRET, 'signin.v1', { sub: '42', name: '', email: '', ev: true, cv: 3, re: 1, iat: now, exp: now + 60, chk: now })
     for (const value of [forged, reused]) {
       expect((await call('/api/lists', { cookie: `__Host-labelmerge_session=${value}` })).status).toBe(401)
     }
   })
 })
 
+interface ListBody {
+  list: { id: string, name: string, role: string, version: number, settings: Record<string, unknown>, entries: { id: string, lines: string[], include: boolean, rev: number, updatedBy: string }[], people: Record<string, string> }
+}
+
+async function createList(cookie: string, body: Record<string, unknown> = {}): Promise<ListBody['list']> {
+  const response = await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'Holiday cards', entries: [{ lines: ['Jane', '1 Main'] }, { lines: ['John', '2 Oak'], include: false }], ...body }) })
+  expect(response.status).toBe(201)
+
+  return (await response.json() as ListBody).list
+}
+
+async function share(listId: string, subject: string, role: 'viewer' | 'editor'): Promise<void> {
+  // Sharing has its own API; here the membership row is enough to exercise roles.
+  await env.DB.prepare('INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(crypto.randomUUID(), listId, `${subject}@example.test`, subject, role, '42', 'now').run()
+}
+
+function patchList(cookie: string, id: string, ops: unknown[]): Promise<Response> {
+  return call(`/api/lists/${id}`, { method: 'PATCH', cookie, body: JSON.stringify({ ops }) })
+}
+
 describe('saved lists', () => {
-  const list = { name: '  Holiday   cards ', addresses: 'Jane\n1 Main', settings: { sheet: '5160', fontSize: 99, copies: 2 } }
-
-  it('creates, reads, updates and deletes a list, normalizing what it stores', async () => {
+  it('creates a list with entry ids, revisions and the stored layout only', async () => {
     const cookie = await sessionFor()
-    const created = await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify(list) })
-    expect(created.status).toBe(201)
-    const { list: saved } = await created.json() as { list: { id: string, name: string, version: number, settings: { fontSize: number, sheet: string, copies: number } } }
-    expect(saved).toMatchObject({ name: 'Holiday cards', version: 1, settings: { sheet: '5160', fontSize: 14, copies: 2 } })
-
-    const index = await (await call('/api/lists', { cookie })).json() as { lists: { id: string }[] }
-    expect(index.lists.map((item) => item.id)).toEqual([saved.id])
-
-    const updated = await call(`/api/lists/${saved.id}`, { method: 'PUT', cookie, body: JSON.stringify({ ...list, name: 'Renamed', version: 1 }) })
-    expect(await updated.json()).toMatchObject({ list: { name: 'Renamed', version: 2 } })
-
-    const stale = await call(`/api/lists/${saved.id}`, { method: 'PUT', cookie, body: JSON.stringify({ ...list, version: 1 }) })
-    expect(stale.status).toBe(409)
-    expect(await stale.json()).toMatchObject({ error: 'conflict', list: { name: 'Renamed', version: 2 } })
-
-    expect((await call(`/api/lists/${saved.id}`, { method: 'DELETE', cookie })).status).toBe(204)
-    expect((await call(`/api/lists/${saved.id}`, { cookie })).status).toBe(404)
+    const list = await createList(cookie, { name: '  Holiday   cards ', settings: { sheet: '5160', fontSize: 99, copies: 4, skip: 2 } })
+    expect(list).toMatchObject({ name: 'Holiday cards', role: 'owner', version: 1, settings: { sheet: '5160', fontSize: 14, verticalAlign: 'top', boldFirstLine: false } })
+    expect(list.settings).not.toHaveProperty('copies')
+    expect(list.entries.map((entry) => [entry.lines, entry.include, entry.rev])).toEqual([[['Jane', '1 Main'], true, 1], [['John', '2 Oak'], false, 1]])
+    expect(list.entries[0]!.id).toMatch(/^[A-Za-z0-9_-]{16}$/)
+    const log = await env.DB.prepare('SELECT version, snapshot IS NOT NULL AS has_snapshot FROM list_changes WHERE list_id = ?').bind(list.id).all()
+    expect(log.results).toEqual([{ version: 1, has_snapshot: 1 }])
   })
 
-  it('keeps each person\'s lists to themselves', async () => {
-    const created = await call('/api/lists', { method: 'POST', cookie: await sessionFor(), body: JSON.stringify(list) })
-    const { list: saved } = await created.json() as { list: { id: string } }
+  it('applies edits, renames and layout changes as one new version with a change-log row', async () => {
+    const cookie = await sessionFor()
+    const list = await createList(cookie)
+    const [jane] = list.entries
+    const response = await patchList(cookie, list.id, [
+      { op: 'update', id: jane!.id, rev: 1, lines: ['Jane Doe', '1 Main St'] },
+      { op: 'add', id: 'new-entry-0001', after: null, lines: ['Ann'] },
+      { op: 'rename', name: 'Cards 2026' },
+      { op: 'settings', settings: { sheet: '5163', boldFirstLine: true } },
+    ])
+    expect(response.status).toBe(200)
+    const { list: updated } = await response.json() as ListBody
+    expect(updated).toMatchObject({ name: 'Cards 2026', version: 2, settings: { sheet: '5163', boldFirstLine: true } })
+    expect(updated.entries.map((entry) => entry.lines[0])).toEqual(['Ann', 'Jane Doe', 'John'])
+    expect(updated.people).toEqual({})
+    const log = await env.DB.prepare('SELECT version, ops FROM list_changes WHERE list_id = ? ORDER BY version').bind(list.id).all<{ version: number, ops: string }>()
+    expect(log.results.map((row) => row.version)).toEqual([1, 2])
+    expect(JSON.parse(log.results[1]!.ops)).toHaveLength(4)
+  })
+
+  it('merges edits to different entries but refuses a stale edit to the same one', async () => {
+    const cookie = await sessionFor()
+    const list = await createList(cookie)
+    const [jane, john] = list.entries
+    // Two editors who both loaded version 1.
+    expect((await patchList(cookie, list.id, [{ op: 'update', id: jane!.id, rev: 1, lines: ['Jane A'] }])).status).toBe(200)
+    expect((await patchList(cookie, list.id, [{ op: 'update', id: john!.id, rev: 1, include: true }])).status).toBe(200)
+    const stale = await patchList(cookie, list.id, [{ op: 'update', id: jane!.id, rev: 1, lines: ['Jane B'] }])
+    expect(stale.status).toBe(409)
+    const body = await stale.json() as ListBody & { error: string, entryId: string }
+    expect(body).toMatchObject({ error: 'conflict', entryId: jane!.id })
+    expect(body.list.entries[0]).toMatchObject({ lines: ['Jane A'], rev: 2 })
+    expect(body.list.version).toBe(3)
+  })
+
+  it('re-applies an edit when another write lands between its read and its write, logging each version once', async () => {
+    const cookie = await sessionFor()
+    const list = await createList(cookie)
+    const [jane, john] = list.entries
+    const db = env.DB
+    let raced = false
+    env = { ...env, DB: Object.assign(Object.create(db), {
+      batch: async (statements: D1PreparedStatement[]) => {
+        if (!raced) {
+          raced = true
+          // Someone else's edit to a different entry commits first.
+          await patchList(cookie, list.id, [{ op: 'update', id: john!.id, rev: 1, include: true }])
+        }
+        return db.batch(statements)
+      },
+    }) }
+    const response = await patchList(cookie, list.id, [{ op: 'update', id: jane!.id, rev: 1, lines: ['Jane Raced'] }])
+    expect(response.status).toBe(200)
+    const { list: updated } = await response.json() as ListBody
+    expect(updated.version).toBe(3)
+    expect(updated.entries.map((entry) => [entry.lines[0], entry.include])).toEqual([['Jane Raced', true], ['John', true]])
+    const log = await db.prepare('SELECT version FROM list_changes WHERE list_id = ? ORDER BY version').bind(list.id).all<{ version: number }>()
+    expect(log.results.map((row) => row.version)).toEqual([1, 2, 3])
+  })
+
+  it('keeps a full copy of the entries every 20 versions', async () => {
+    const cookie = await sessionFor()
+    const list = await createList(cookie)
+    for (let i = 0; i < 19; i += 1) {
+      expect((await patchList(cookie, list.id, [{ op: 'rename', name: `Name ${i}` }])).status).toBe(200)
+    }
+    const log = await env.DB.prepare('SELECT version FROM list_changes WHERE list_id = ? AND snapshot IS NOT NULL ORDER BY version').bind(list.id).all<{ version: number }>()
+    expect(log.results.map((row) => row.version)).toEqual([1, 20])
+  })
+
+  it('copies a list for anyone who can see it, owned by the copier', async () => {
+    const list = await createList(await sessionFor())
+    await share(list.id, '7', 'viewer')
     provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
-    const other = await sessionFor({ sub: '7', cv: 1 })
-    expect((await call(`/api/lists/${saved.id}`, { cookie: other })).status).toBe(404)
-    expect((await call(`/api/lists/${saved.id}`, { method: 'PUT', cookie: other, body: JSON.stringify({ ...list, version: 1 }) })).status).toBe(404)
-    expect((await call(`/api/lists/${saved.id}`, { method: 'DELETE', cookie: other })).status).toBe(404)
-    expect(await (await call('/api/lists', { cookie: other })).json()).toEqual({ lists: [] })
+    const viewer = await sessionFor({ sub: '7', cv: 1 })
+    const response = await call(`/api/lists/${list.id}/copy`, { method: 'POST', cookie: viewer, body: '{}' })
+    expect(response.status).toBe(201)
+    const { list: copied } = await response.json() as ListBody
+    expect(copied).toMatchObject({ name: 'Holiday cards (copy)', role: 'owner', version: 1 })
+    expect(copied.entries.map((entry) => [entry.lines[0], entry.include, entry.updatedBy])).toEqual([['Jane', true, '7'], ['John', false, '7']])
+  })
+
+  it('lets viewers read, editors edit, and only the owner delete', async () => {
+    const owner = await sessionFor()
+    const list = await createList(owner)
+    await share(list.id, '7', 'viewer')
+    await share(list.id, '8', 'editor')
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const viewer = await sessionFor({ sub: '7', cv: 1 })
+    expect(await (await call(`/api/lists/${list.id}`, { cookie: viewer })).json()).toMatchObject({ list: { role: 'viewer' } })
+    expect((await patchList(viewer, list.id, [{ op: 'rename', name: 'Mine' }])).status).toBe(403)
+    expect((await call(`/api/lists/${list.id}`, { method: 'DELETE', cookie: viewer })).status).toBe(403)
+
+    provider.status = { contract_version: 1, active: true, subject: '8', credential_version: 1, recovery_epoch: 1 }
+    const editor = await sessionFor({ sub: '8', cv: 1 })
+    expect((await patchList(editor, list.id, [{ op: 'rename', name: 'Edited' }])).status).toBe(200)
+    expect((await call(`/api/lists/${list.id}`, { method: 'DELETE', cookie: editor })).status).toBe(403)
+    const shared = await (await call('/api/lists', { cookie: editor })).json() as { lists: { id: string, role: string, memberCount: number }[] }
+    expect(shared.lists).toEqual([expect.objectContaining({ id: list.id, role: 'editor', memberCount: 2 })])
+
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    expect((await call(`/api/lists/${list.id}`, { method: 'DELETE', cookie: owner })).status).toBe(204)
+    const left = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM list_members) AS members, (SELECT COUNT(*) FROM list_changes) AS changes').first()
+    expect(left).toEqual({ members: 0, changes: 0 })
+  })
+
+  it('hides lists from everyone else, as if they did not exist', async () => {
+    const list = await createList(await sessionFor())
+    provider.status = { contract_version: 1, active: true, subject: '9', credential_version: 1, recovery_epoch: 1 }
+    const stranger = await sessionFor({ sub: '9', cv: 1 })
+    for (const response of [
+      await call(`/api/lists/${list.id}`, { cookie: stranger }),
+      await patchList(stranger, list.id, [{ op: 'rename', name: 'x' }]),
+      await call(`/api/lists/${list.id}/copy`, { method: 'POST', cookie: stranger, body: '{}' }),
+      await call(`/api/lists/${list.id}`, { method: 'DELETE', cookie: stranger }),
+    ]) {
+      expect(response.status).toBe(404)
+    }
+    expect(await (await call('/api/lists', { cookie: stranger })).json()).toEqual({ lists: [] })
   })
 
   it('refuses unauthenticated, cross-site and malformed requests', async () => {
     const cookie = await sessionFor()
     expect((await call('/api/lists')).status).toBe(401)
-    expect((await call('/api/lists', { method: 'POST', cookie, headers: { Origin: 'https://evil.test' }, body: JSON.stringify(list) })).status).toBe(403)
-    expect((await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ ...list, name: ' ' }) })).status).toBe(422)
-    expect((await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ ...list, addresses: 'x'.repeat(200_001) }) })).status).toBe(422)
+    expect((await call('/api/lists', { method: 'POST', cookie, headers: { Origin: 'https://evil.test' }, body: JSON.stringify({ name: 'x' }) })).status).toBe(403)
+    expect((await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: ' ' }) })).status).toBe(422)
+    expect((await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'x', entries: [{ lines: Array(13).fill('x') }] }) })).status).toBe(422)
+    expect((await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'x', entries: Array(1001).fill({ lines: ['x'] }) }) })).status).toBe(422)
     expect((await call('/api/lists', { method: 'POST', cookie, body: '{' })).status).toBe(422)
+    const list = await createList(cookie)
+    expect((await patchList(cookie, list.id, [{ op: 'nope' }])).status).toBe(422)
+  })
+
+  it('caps how many lists one person owns', async () => {
+    const cookie = await sessionFor()
+    const db = env.DB as unknown as { raw: { prepare: (sql: string) => { run: (...v: unknown[]) => unknown } } }
+    const insert = db.raw.prepare("INSERT INTO lists (id, owner_subject, name, settings, entries, entry_count, version, write_token, created_at, updated_at, updated_by) VALUES (?, '42', 'x', '{}', '[]', 0, 1, 't', 'now', 'now', '42')")
+    for (let i = 0; i < 200; i += 1) {
+      insert.run(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
+    }
+    const response = await call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'one too many' }) })
+    expect(response.status).toBe(409)
   })
 
   it('serves static assets for everything else', async () => {
@@ -286,22 +421,25 @@ describe('saved lists', () => {
 })
 
 describe('provider deletions', () => {
-  it('deletes the person\'s lists before acknowledging, and leaves others alone', async () => {
-    await call('/api/lists', { method: 'POST', cookie: await sessionFor(), body: JSON.stringify({ name: 'a', addresses: '', settings: {} }) })
+  it('removes the person\'s lists, memberships and name before acknowledging, and leaves others alone', async () => {
+    const mine = await createList(await sessionFor())
     provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
-    const other = await sessionFor({ sub: '7', cv: 1 })
-    await call('/api/lists', { method: 'POST', cookie: other, body: JSON.stringify({ name: 'b', addresses: '', settings: {} }) })
+    const theirs = await createList(await sessionFor({ sub: '7', cv: 1 }))
+    await share(theirs.id, '42', 'editor')
+    await env.DB.prepare("INSERT INTO people (subject, name, email, email_verified, last_seen_at) VALUES ('42', 'Jane', 'jane@example.test', 1, 'now')").run()
 
     provider.tombstones = [{ id: 't-1', subject: '42' }]
     expect(await reconcileTombstones(env)).toEqual({ deleted: 1, failed: 0 })
     expect(provider.acknowledged).toEqual(['t-1'])
-    const remaining = await env.DB.prepare('SELECT subject FROM address_lists').all<{ subject: string }>()
-    expect(remaining.results.map((row) => row.subject)).toEqual(['7'])
+    const state = await env.DB.prepare(`SELECT (SELECT group_concat(id) FROM lists) AS lists, (SELECT COUNT(*) FROM list_members) AS members,
+      (SELECT COUNT(*) FROM people) AS people`).first()
+    expect(state).toEqual({ lists: theirs.id, members: 0, people: 0 })
+    expect(mine.id).not.toBe(theirs.id)
   })
 
   it('does not acknowledge a deletion that failed here', async () => {
     provider.tombstones = [{ id: 't-2', subject: '42' }]
-    env = { ...env, DB: { prepare: () => ({ bind: () => ({ run: async () => { throw new Error('db down') } }) }) } as unknown as D1Database }
+    env = { ...env, DB: { batch: async () => { throw new Error('db down') }, prepare: () => ({ bind: () => ({}) }) } as unknown as D1Database }
     expect(await reconcileTombstones(env)).toEqual({ deleted: 0, failed: 1 })
     expect(provider.acknowledged).toEqual([])
   })
