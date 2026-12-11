@@ -49,7 +49,7 @@ createServer(async (req, res) => {
     const form = new URLSearchParams(await readBody(req))
     const back = new URL(form.get('redirect_uri'))
     back.searchParams.set('state', form.get('state') ?? '')
-    back.searchParams.set('iss', ISSUER)
+    // Like the real provider, no RFC 9207 `iss` on the redirect.
     if (form.get('deny') || !PEOPLE[form.get('sub')]) {
       back.searchParams.set('error', 'access_denied')
     } else {
