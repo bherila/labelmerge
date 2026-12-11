@@ -47,5 +47,5 @@ jobs:
       - name: Smoke test
         run: |
           set -euo pipefail
-          curl -fsS --retry 5 --retry-delay 3 https://labelmerge.vxcv.com/ | grep -q '<div id="root">'
-          curl -fsS https://labelmerge.vxcv.com/api/me | grep -q '"signInAvailable":true'
+          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors https://labelmerge.vxcv.com/ | grep -q '<div id="root">'
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://labelmerge.vxcv.com/api/me | grep -q '"signInAvailable":true'
