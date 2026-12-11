@@ -117,8 +117,12 @@ After changing `wrangler.jsonc`, run `pnpm cf-typegen` to regenerate `worker/wor
 
 GitHub Actions deploys every push to `main` (`.github/workflows/deploy.yml`): checks, D1
 migrations, then `wrangler deploy`. It needs, in the `production` environment, the secrets
-`CLOUDFLARE_API_TOKEN` (Workers Scripts, D1, Workers KV Storage and the zone's Workers Routes, edit) and
+`CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 and the zone's Workers Routes, edit) and
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
+
+The KV namespace for agent OAuth is created once, with a credential that has Workers KV Storage
+edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in `wrangler.jsonc`;
+deploying with the binding needs no KV permission.
 
 Worker secrets, set once with `wrangler secret put <NAME>`:
 
