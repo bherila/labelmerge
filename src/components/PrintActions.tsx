@@ -14,11 +14,11 @@ export function PrintActions({ job, name = 'labels' }: { job: Job, name?: string
   const base = name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 60) || 'labels'
 
   async function makePdf(): Promise<Uint8Array> {
-    const { labelsPdf } = await import('../lib/pdf')
-    const result = await labelsPdf(job)
+    const [{ labelsPdf }, { loadNotoSans }] = await Promise.all([import('../lib/pdf'), import('../lib/unicodeFonts')])
+    const result = await labelsPdf(job, loadNotoSans)
     const count = result.replacedLabels.length
     setWarning(count === 0 ? null
-      : `Some characters can't be printed with the label font and were replaced with "?" (label${count === 1 ? '' : 's'} ${result.replacedLabels.slice(0, 10).join(', ')}${count > 10 ? '…' : ''}).`)
+      : `Some characters can't be printed with the label font and were replaced with "?" (label${count === 1 ? '' : 's'} ${result.replacedLabels.slice(0, 10).join(', ')}${count > 10 ? '…' : ''}). Latin, Greek, Cyrillic and Vietnamese print; scripts such as Chinese, Japanese, Korean or Arabic do not yet.`)
 
     return result.bytes
   }
