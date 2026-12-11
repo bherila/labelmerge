@@ -1,8 +1,11 @@
-import { PDFDocument } from 'pdf-lib'
-import { describe, expect, it } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS, buildJob } from '../src/lib/layout'
-import { calibrationPdf, labelsPdf } from '../src/lib/pdf'
+import { type LoadUnicodeFonts, calibrationPdf, labelsPdf } from '../src/lib/pdf'
 import { SHEETS } from '../src/lib/sheets'
 
 describe('labelsPdf', () => {
@@ -21,6 +24,43 @@ describe('labelsPdf', () => {
     const result = await labelsPdf(job)
     expect(result.replacedLabels).toEqual([2])
     expect(new TextDecoder().decode(result.bytes.slice(0, 5))).toBe('%PDF-')
+  })
+})
+
+const resolve = createRequire(import.meta.url).resolve
+const loadNotoSans: LoadUnicodeFonts = async () => ({
+  regular: new Uint8Array(await readFile(resolve('@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf'))),
+  bold: new Uint8Array(await readFile(resolve('@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf'))),
+})
+
+async function fontsOnFirstPage(bytes: Uint8Array): Promise<string[]> {
+  const pdf = await PDFDocument.load(bytes)
+  const fonts = pdf.getPage(0).node.Resources()?.lookup(PDFName.of('Font'), PDFDict)
+
+  const names = (fonts?.values() ?? []).map((ref) => pdf.context.lookup(ref, PDFDict).lookup(PDFName.of('BaseFont'), PDFName).decodeText())
+
+  return [...new Set(names)].sort()
+}
+
+describe('labelsPdf with Unicode fonts', () => {
+  it('keeps the standard fonts, without loading anything, when they cover every label', async () => {
+    const load = vi.fn(loadNotoSans)
+    const job = buildJob('José Müller\n“Accounts” — 5 €\n\nPlain', { ...DEFAULT_SETTINGS, boldFirstLine: true })
+    const result = await labelsPdf(job, load)
+    expect(load).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ embeddedFonts: false, replacedLabels: [] })
+    expect(await fontsOnFirstPage(result.bytes)).toEqual(['Helvetica', 'Helvetica-Bold'])
+  })
+
+  it('switches to the embedded fonts when a label needs them and still reports what they lack', async () => {
+    const job = buildJob('Łukasz Wiśniewski\nul. Marszałkowska 12\n\nОльга Иванова\nМосква\n\n27 Lê Lợi, Hà Nội\n\n山田太郎\n\nPlain', { ...DEFAULT_SETTINGS, boldFirstLine: true })
+    const result = await labelsPdf(job, loadNotoSans)
+    expect(result.embeddedFonts).toBe(true)
+    expect(result.replacedLabels).toEqual([4])
+    const fonts = await fontsOnFirstPage(result.bytes)
+    expect(fonts.map((name) => name.replace(/-\d+$/, ''))).toEqual(['NotoSans-Bold', 'NotoSans-Regular'])
+    // Embedded whole: subsetting drops glyphs from this font.
+    expect(result.bytes.length).toBeGreaterThan(500_000)
   })
 })
 

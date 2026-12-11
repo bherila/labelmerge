@@ -11,8 +11,10 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
 - A calibration sheet to check printer alignment on plain paper first.
 - **Your addresses never leave your browser** unless you sign in and save a list. The PDF is
   made in the page, with [pdf-lib](https://pdf-lib.js.org/), using the standard Helvetica fonts.
-  Characters outside Windows-1252 (for example CJK) print as `?`, and the page says which
-  labels were affected.
+  When a label has characters Helvetica lacks, the page fetches [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans)
+  (SIL Open Font License 1.1, served from this site) and embeds it, so Latin, Greek, Cyrillic and
+  Vietnamese print. Anything Noto Sans lacks too (for example CJK) prints as `?`, and the page
+  says which labels were affected.
 - Signing in (OAuth 2 authorization code with PKCE, through the operator's identity provider)
   lets you keep lists of up to 1,000 addresses: edit, tick and untick addresses for a print,
   search, add more by pasting, rename, copy, delete and download as CSV.
