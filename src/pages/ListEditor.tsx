@@ -280,7 +280,9 @@ function Title({ list, canEdit, onRename }: { list: ListDetail, canEdit: boolean
 
 function Addresses({ list, canEdit, onChange }: { list: ListDetail, canEdit: boolean, onChange: (ops: Op[]) => void }) {
   const [query, setQuery] = useState('')
-  const [editing, setEditing] = useState<string | null>(null)
+  // The revision is captured when editing starts: if the list reloads meanwhile with someone
+  // else's change to this address, saving must conflict, not overwrite their change.
+  const [editing, setEditing] = useState<{ id: string, rev: number } | null>(null)
   const [adding, setAdding] = useState(false)
   const needle = query.trim().toLowerCase()
   const shown = needle === '' ? list.entries : list.entries.filter((entry) => entry.lines.join('\n').toLowerCase().includes(needle))
@@ -343,9 +345,9 @@ function Addresses({ list, canEdit, onChange }: { list: ListDetail, canEdit: boo
               disabled={!canEdit}
               onChange={(event) => onChange([{ op: 'update', id: entry.id, rev: entry.rev, include: event.target.checked }])}
             />
-            {editing === entry.id
+            {editing?.id === entry.id
               ? <EditEntry entry={entry} onSave={(lines) => {
-                onChange([{ op: 'update', id: entry.id, rev: entry.rev, lines }])
+                onChange([{ op: 'update', id: entry.id, rev: editing.rev, lines }])
                 setEditing(null)
               }} onCancel={() => setEditing(null)} />
               : (
@@ -358,7 +360,7 @@ function Addresses({ list, canEdit, onChange }: { list: ListDetail, canEdit: boo
                   </div>
                   {canEdit && (
                     <div className="flex shrink-0 gap-1">
-                      <button type="button" className={smallButton} aria-label={`Edit ${entry.lines[0] ?? 'address'}`} onClick={() => setEditing(entry.id)}><Pencil className="size-3.5" aria-hidden /></button>
+                      <button type="button" className={smallButton} aria-label={`Edit ${entry.lines[0] ?? 'address'}`} onClick={() => setEditing({ id: entry.id, rev: entry.rev })}><Pencil className="size-3.5" aria-hidden /></button>
                       <button type="button" className={`${smallButton} text-red-700 dark:text-red-400`} aria-label={`Remove ${entry.lines[0] ?? 'address'}`} onClick={() => onChange([{ op: 'remove', id: entry.id, rev: entry.rev }])}><Trash2 className="size-3.5" aria-hidden /></button>
                     </div>
                   )}

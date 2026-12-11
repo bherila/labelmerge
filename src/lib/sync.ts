@@ -46,9 +46,16 @@ export function syncReducer(actor: string) {
         return state.queue.length > 0 || state.sending ? state : { ...state, confirmed: event.list, failure: null }
       case 'change': {
         const current = view(state, actor)
-        // A change that does not apply to what is on screen (a double click on a removed row) is dropped.
-        if (!current || !applyOps(current, event.ops, actor, new Date().toISOString()).ok) {
+        if (!current) {
           return state
+        }
+        // A change that no longer applies to what is on screen (the address was changed or removed
+        // by someone else since editing began) is not sent, and the person is told why.
+        const result = applyOps(current, event.ops, actor, new Date().toISOString())
+        if (!result.ok) {
+          return { ...state, notice: result.conflict.reason === 'too_many'
+            ? 'A list can have at most 1,000 addresses.'
+            : 'Someone changed or removed this address while you were editing it, so your change was not saved. The list shows their version.' }
         }
         return { ...state, queue: [...state.queue, event.ops], notice: null }
       }

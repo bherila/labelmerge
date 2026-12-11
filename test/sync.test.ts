@@ -23,9 +23,13 @@ describe('list editor sync', () => {
     expect(view(state, 'me')?.entries[0]).toMatchObject({ lines: ['Jane B'], rev: 3 })
   })
 
-  it('drops a change that does not apply to what is on screen', () => {
-    const state = run(loaded, { type: 'change', ops: [{ op: 'update', id: 'entry-aa', rev: 5, include: false }] })
+  it('does not send a change built on an older revision, and says so', () => {
+    // Editing began at rev 1; a reload brought someone else's rev 2 meanwhile.
+    const reloaded = run(initialSync, { type: 'loaded', list: list(2, [['entry-aa', 'Theirs', 2]]) })
+    const state = run(reloaded, { type: 'change', ops: [{ op: 'update', id: 'entry-aa', rev: 1, lines: ['Mine'] }] })
     expect(state.queue).toEqual([])
+    expect(state.notice).toMatch(/changed or removed this address while you were editing/)
+    expect(view(state, 'me')?.entries[0]?.lines).toEqual(['Theirs'])
   })
 
   it('moves to the server version as each batch is confirmed', () => {
