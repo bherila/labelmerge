@@ -72,8 +72,17 @@ function useList(id: string, actor: string) {
   return { list: view(state, actor), state, dispatch, loadError }
 }
 
+/**
+ * One editor per list: keyed by id, so moving to another list (say, to a fresh copy) starts from
+ * empty state, and changes queued for one list can never be sent to another.
+ */
 export function ListEditor() {
   const { id = '' } = useParams()
+
+  return <Editor key={id} id={id} />
+}
+
+function Editor({ id }: { id: string }) {
   const { me } = useMe()
   const actor = me?.user?.subject ?? ''
   const { list, state, dispatch, loadError } = useList(id, actor)
