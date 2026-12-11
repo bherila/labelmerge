@@ -121,8 +121,9 @@ migrations, then `wrangler deploy`. It needs, in the `production` environment, t
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
 
 The KV namespace for agent OAuth is created once, with a credential that has Workers KV Storage
-edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in `wrangler.jsonc`;
-deploying with the binding needs no KV permission.
+edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in the repository variable
+`OAUTH_KV_ID`, which the deploy job writes into the built config. Deploying with the binding needs
+no KV permission.
 
 Worker secrets, set once with `wrangler secret put <NAME>`:
 

@@ -40,6 +40,21 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Add the OAuth KV namespace id
+        env:
+          OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID }}
+        run: |
+          node -e '
+            const fs = require("node:fs")
+            const id = process.env.OAUTH_KV_ID ?? ""
+            if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("Set the repository variable OAUTH_KV_ID to the KV namespace id")
+            const path = "dist/labelmerge/wrangler.json"
+            const config = JSON.parse(fs.readFileSync(path, "utf8"))
+            const binding = config.kv_namespaces?.find((entry) => entry.binding === "OAUTH_KV")
+            if (!binding) throw new Error("No OAUTH_KV binding in " + path)
+            binding.id = id
+            fs.writeFileSync(path, JSON.stringify(config))
+          '
       - name: Apply D1 migrations
         run: pnpm exec wrangler d1 migrations apply labelmerge --remote
       - name: Deploy
@@ -49,3 +64,5 @@ jobs:
           set -euo pipefail
           curl -fsS --retry 10 --retry-delay 6 --retry-all-errors https://labelmerge.vxcv.com/ | grep -q '<div id="root">'
           curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://labelmerge.vxcv.com/api/me | grep -q '"signInAvailable":true'
+          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://labelmerge.vxcv.com/.well-known/oauth-protected-resource/api/v1/mcp | grep -q '"resource":"https://labelmerge.vxcv.com/api/v1/mcp"'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST https://labelmerge.vxcv.com/api/v1/mcp)" = 401

@@ -23,11 +23,12 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Deletions at the identity provider are reconciled hourly.
   // Agent OAuth (codes, grants, tokens, registered clients), all stored hashed by the OAuth library.
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "8aed4d91081540b29dc2b826c7fb4d40" }],
+  // The namespace id is a deployment detail: the deploy job adds it from the OAUTH_KV_ID variable.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   // Caps unauthenticated OAuth traffic per address, so registrations cannot burn the KV write quota.
   "ratelimits": [{ "name": "OAUTH_LIMIT", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } }],
+  // Deletions at the identity provider are reconciled hourly.
   "triggers": { "crons": ["17 * * * *"] },
   "vars": { "APP_URL": "https://labelmerge.vxcv.com" },
   // OAUTH_ISSUER, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and SESSION_SECRET are Worker secrets.
