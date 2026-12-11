@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { Navigate, createBrowserRouter } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
 
 import { Shell } from './components/Shell'
 import { MeProvider, signInHref, useMe } from './lib/me'
@@ -30,21 +31,25 @@ function SignedIn({ children }: { children: React.ReactNode }) {
   return children
 }
 
+// A data router, so the list editor can hold navigation while changes are still unsaved.
+const router = createBrowserRouter([
+  {
+    element: <Shell />,
+    children: [
+      { index: true, element: <QuickLabels /> },
+      { path: 'lists', element: <SignedIn><Lists /></SignedIn> },
+      { path: 'lists/:id', element: <SignedIn><ListEditor /></SignedIn> },
+      { path: '*', element: <Navigate to="/" replace /> },
+    ],
+  },
+])
+
 const root = document.getElementById('root')
 if (root) {
   createRoot(root).render(
     <StrictMode>
       <MeProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<Shell />}>
-              <Route index element={<QuickLabels />} />
-              <Route path="lists" element={<SignedIn><Lists /></SignedIn>} />
-              <Route path="lists/:id" element={<SignedIn><ListEditor /></SignedIn>} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </MeProvider>
     </StrictMode>,
   )

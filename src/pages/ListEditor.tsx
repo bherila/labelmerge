@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Copy, FileDown, LogOut, Pencil, Plus, RotateCw, Search, Trash2, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useBlocker, useNavigate, useParams } from 'react-router'
 
 import { LayoutFields } from '../components/LayoutFields'
 import { Preview } from '../components/Preview'
@@ -58,7 +58,7 @@ function useList(id: string, actor: string) {
       })
   }, [id, next, state.sending, state.failure])
 
-  // Warn before leaving with changes not yet saved.
+  // Warn before leaving the page with changes not yet saved.
   const unsaved = state.queue.length > 0
   useEffect(() => {
     if (!unsaved) {
@@ -68,6 +68,24 @@ function useList(id: string, actor: string) {
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
   }, [unsaved])
+
+  // Links inside the app do not unload the page, so hold them instead: wait while changes are
+  // being saved, and ask before dropping changes that could not be saved.
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => unsaved && currentLocation.pathname !== nextLocation.pathname)
+  useEffect(() => {
+    if (blocker.state !== 'blocked') {
+      return
+    }
+    if (!unsaved) {
+      blocker.proceed()
+    } else if (state.failure) {
+      if (window.confirm('Some changes could not be saved. Leave and lose them?')) {
+        blocker.proceed()
+      } else {
+        blocker.reset()
+      }
+    }
+  }, [blocker, unsaved, state.failure])
 
   return { list: view(state, actor), state, dispatch, loadError }
 }
