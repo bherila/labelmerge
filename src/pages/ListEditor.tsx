@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Copy, FileDown, LogOut, Pencil, Plus, RotateCw, Search, Trash2, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useState } from 'react'
-import { Link, useBlocker, useNavigate, useParams } from 'react-router'
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { LayoutFields } from '../components/LayoutFields'
 import { Preview } from '../components/Preview'
@@ -105,7 +105,10 @@ function Editor({ id }: { id: string }) {
   const { me } = useMe()
   const actor = me?.user?.subject ?? ''
   const { list, state, dispatch, loadError } = useList(id, actor)
-  const [perPrint, setPerPrint] = useState({ skip: 0, copies: 1 })
+  // A print link (?print=1&skip=&copies=) opens ready to print, with its own skip and copies.
+  const [params] = useSearchParams()
+  const ready = params.get('print') === '1'
+  const [perPrint, setPerPrint] = useState(() => ({ skip: whole(params.get('skip'), 0, 79, 0), copies: whole(params.get('copies'), 1, 100, 1) }))
 
   const settings = useMemo(() => ({ ...DEFAULT_SETTINGS, ...list?.settings, ...perPrint }), [list?.settings, perPrint])
   const job = useMemo(() => buildJobFromLabels(printableLabels(list?.entries ?? []), settings), [list?.entries, settings])
@@ -153,7 +156,7 @@ function Editor({ id }: { id: string }) {
         <p aria-live="polite" className={`text-sm ${job.error ? 'text-red-700 dark:text-red-400' : 'text-slate-700 dark:text-slate-300'}`}>
           Printing the ticked addresses: {jobSummary(job)}
         </p>
-        <PrintActions job={job} name={list.name} />
+        <PrintActions job={job} name={list.name} ready={ready} />
       </div>
 
       <section aria-label="Preview" className="lg:sticky lg:top-6 lg:self-start">
@@ -161,6 +164,12 @@ function Editor({ id }: { id: string }) {
       </section>
     </main>
   )
+}
+
+function whole(value: string | null, min: number, max: number, fallback: number): number {
+  const number = Number(value)
+
+  return value !== null && Number.isInteger(number) ? Math.min(max, Math.max(min, number)) : fallback
 }
 
 function BackLink() {

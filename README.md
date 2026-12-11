@@ -22,6 +22,34 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   emailed: the owner sends the link, and the list appears for whoever signs in with that
   address, provided the identity provider has verified it. Members can leave; only the owner
   can delete.
+- **AI assistants** can import, read, edit and share lists over [MCP](https://modelcontextprotocol.io/),
+  and hand you links to print (see below).
+
+## Use it from an AI assistant
+
+Add `https://labelmerge.vxcv.com/api/v1/mcp` as a remote MCP server (a "custom connector" in
+Claude or ChatGPT). The assistant sends you to sign in, then labelmerge asks what it may do:
+
+| Permission | Tools |
+| --- | --- |
+| `lists:read` (always) | `context_get`, `sheets_list`, `lists_list`, `lists_get`, `labels_print_link`, `labels_quick_link` |
+| `lists:write` | `lists_create` (with addresses, or pasted text to parse), `lists_add_addresses`, `lists_edit`, `lists_copy`, `lists_delete` |
+| `lists:share` | `lists_share`, `lists_set_member_role`, `lists_remove_member` |
+
+A connection lists only the tools it was granted; `context_get` names the rest and why. The tools
+call the same code as the website, with the same roles, limits and revision checks: an edit names
+each address's revision, and a stale one is refused with the current list.
+
+PDFs are still made in your browser. The assistant gives you a link instead:
+
+- `labels_print_link`: `/lists/<id>?print=1` (optionally `&skip=` and `&copies=`) opens the saved
+  list ready to print.
+- `labels_quick_link`: opens Quick labels with the addresses filled in and nothing saved. They
+  travel after `#` in the link, which the browser never sends to a server, and are removed from
+  the address bar once loaded.
+
+A browser opens a PDF only from a click, so these pages point at the Open PDF button rather than
+opening it themselves.
 
 ## How it is built
 
@@ -33,7 +61,10 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
-| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships and name of people deleted at the identity provider |
+| `/.well-known/oauth-*`, `/oauth/register`, `/oauth/token` | [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): agent OAuth (RFC 8414 and 9728 discovery, dynamic and metadata-document clients, PKCE S256, RFC 8707 resource binding) |
+| `/oauth/authorize` | `worker/oauth.ts`: the site's own sign-in, then a consent page |
+| `/api/v1/mcp` | `worker/mcp.ts`: MCP over streamable HTTP, stateless, with the official SDK |
+| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships, name and agent connections of people deleted at the identity provider |
 
 The label logic (`src/lib/parser.ts`, `layout.ts`, `sheets.ts`) is shared by the on-screen preview
 and the PDF renderer (`src/lib/pdf.ts`), and the Worker reuses it to validate saved settings.
@@ -51,6 +82,15 @@ active at most every five minutes, and always before a write; a disabled, reset,
 rolled-back identity ends the session. The provider's name and email for each person who
 signs in are kept (table `people`) to show who owns and changed a list, and are deleted with
 the person.
+
+Agent access is OAuth served by this Worker; the identity provider only signs people in. Grants,
+codes, tokens and registered clients live in Workers KV (`OAUTH_KV`), hashed by the library. KV
+writes are limited on the free plan, so access tokens last four hours, a connection ends after 30
+idle days, and registration and token requests are rate-limited per address (`OAUTH_LIMIT`).
+Approving a connection re-checks the person with the provider, as does every token refresh;
+a person the provider no longer vouches for loses the connection. Every MCP request also checks
+that the person still has a record here, so a deletion takes effect at once rather than after
+KV propagation.
 
 ## Develop
 
@@ -79,6 +119,11 @@ GitHub Actions deploys every push to `main` (`.github/workflows/deploy.yml`): ch
 migrations, then `wrangler deploy`. It needs, in the `production` environment, the secrets
 `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 and the zone's Workers Routes, edit) and
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
+
+The KV namespace for agent OAuth is created once, with a credential that has Workers KV Storage
+edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in the repository variable
+`OAUTH_KV_ID`, which the deploy job writes into the built config. Deploying with the binding needs
+no KV permission.
 
 Worker secrets, set once with `wrangler secret put <NAME>`:
 

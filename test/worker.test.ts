@@ -7,6 +7,7 @@ import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
 import { reconcileTombstones } from '../worker/tombstones'
 import { fakeD1 } from './d1'
+import { fakeKV } from './kv'
 
 const APP = 'https://labels.example.test'
 const ISSUER = 'https://identity.example.test'
@@ -28,6 +29,8 @@ function makeEnv(): Env {
     APP_URL: APP,
     DB: fakeD1(),
     ASSETS: { fetch: async () => new Response('asset') } as unknown as Fetcher,
+    OAUTH_KV: fakeKV(),
+    OAUTH_LIMIT: { limit: async () => ({ success: true }) } as unknown as RateLimit,
     OAUTH_ISSUER: ISSUER,
     OAUTH_CLIENT_ID: 'client-1',
     OAUTH_CLIENT_SECRET: 'secret-1',
@@ -79,6 +82,10 @@ afterEach(() => {
 })
 
 
+export function executionContext(): ExecutionContext {
+  return { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as unknown as ExecutionContext
+}
+
 function call(path: string, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
   const headers = new Headers(init.headers)
   if (init.cookie) {
@@ -87,11 +94,11 @@ function call(path: string, init: RequestInit & { cookie?: string } = {}): Promi
   if (init.method && init.method !== 'GET' && !headers.has('Origin')) {
     headers.set('Origin', APP)
   }
-  if (init.body) {
+  if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
-  return worker.fetch(new Request(`${APP}${path}`, { ...init, headers }) as never, env)
+  return worker.fetch(new Request(`${APP}${path}`, { ...init, headers }) as never, env, executionContext())
 }
 
 function cookiesFrom(response: Response): Record<string, string> {
@@ -560,5 +567,241 @@ describe('provider deletions', () => {
     env = { ...env, DB: { batch: async () => { throw new Error('db down') }, prepare: () => ({ bind: () => ({}) }) } as unknown as D1Database }
     expect(await reconcileTombstones(env)).toEqual({ deleted: 0, failed: 1 })
     expect(provider.acknowledged).toEqual([])
+  })
+})
+
+const MCP = `${APP}/api/v1/mcp`
+const CLIENT_CALLBACK = 'https://client.example.test/callback'
+
+function base64url(bytes: ArrayBuffer): string {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+async function registerClient(name = 'Test Assistant'): Promise<string> {
+  const response = await call('/oauth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ client_name: name, redirect_uris: [CLIENT_CALLBACK], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
+  })
+  expect(response.status).toBe(201)
+
+  return (await response.json() as { client_id: string }).client_id
+}
+
+async function authorizeUrl(clientId: string, verifier: string, scope = 'lists:read'): Promise<string> {
+  const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
+  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: CLIENT_CALLBACK, code_challenge: challenge, code_challenge_method: 'S256', state: 'st-1', scope, resource: MCP })
+
+  return `/oauth/authorize?${query}`
+}
+
+/** The consent page for a signed-in person: its HTML, the form handle and the consent cookies. */
+async function consentFor(cookie: string, clientId: string, verifier: string) {
+  const response = await call(await authorizeUrl(clientId, verifier), { cookie })
+  const html = await response.text()
+  const handle = /name="handle" value="([^"]+)"/.exec(html)?.[1]
+  const consentCookies = response.headers.getSetCookie().filter((value) => value.startsWith('__Host-oauth')).map((value) => value.split(';')[0]!)
+
+  return { response, html, handle: handle!, cookie: [cookie, ...consentCookies].join('; ') }
+}
+
+/** Signs in, registers a client, approves `scopes` and exchanges the code, as an assistant would. */
+async function connect(scopes: string[]): Promise<{ accessToken: string, refreshToken: string, clientId: string }> {
+  const { cookie } = await signIn()
+  const clientId = await registerClient()
+  const verifier = 'verifier-'.padEnd(64, 'x')
+  const consent = await consentFor(cookie!, clientId, verifier)
+  const form = new URLSearchParams({ handle: consent.handle, decision: 'approve' })
+  for (const scope of scopes) {
+    form.append('scope', scope)
+  }
+  const approved = await call('/oauth/authorize', { method: 'POST', cookie: consent.cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() })
+  expect(approved.status).toBe(302)
+  const location = new URL(approved.headers.get('Location')!)
+  expect(location.origin + location.pathname).toBe(CLIENT_CALLBACK)
+  expect(location.searchParams.get('state')).toBe('st-1')
+  const token = await call('/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'authorization_code', code: location.searchParams.get('code')!, redirect_uri: CLIENT_CALLBACK, client_id: clientId, code_verifier: verifier, resource: MCP }).toString(),
+  })
+  expect(token.status).toBe(200)
+  const tokens = await token.json() as { access_token: string, refresh_token: string, scope: string }
+
+  return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token, clientId }
+}
+
+let rpcId = 0
+
+async function mcp(token: string, method: string, params: Record<string, unknown> = {}): Promise<{ status: number, body: Record<string, any> }> {
+  rpcId += 1
+  const response = await call('/api/v1/mcp', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: rpcId, method, params }),
+  })
+
+  return { status: response.status, body: response.status === 200 ? await response.json() as Record<string, any> : {} }
+}
+
+async function tool(token: string, name: string, args: Record<string, unknown> = {}) {
+  const { body } = await mcp(token, 'tools/call', { name, arguments: args })
+
+  return body.result as { isError?: boolean, structuredContent?: Record<string, any>, content: { text: string }[] }
+}
+
+describe('agent access (OAuth and MCP)', () => {
+  it('publishes discovery documents and challenges an MCP call without a token', async () => {
+    const resource = await (await call('/.well-known/oauth-protected-resource/api/v1/mcp')).json() as Record<string, unknown>
+    expect(resource).toMatchObject({ resource: MCP, authorization_servers: [APP], scopes_supported: ['lists:read'] })
+    const server = await (await call('/.well-known/oauth-authorization-server')).json() as Record<string, unknown>
+    expect(server).toMatchObject({ issuer: APP, authorization_endpoint: `${APP}/oauth/authorize`, token_endpoint: `${APP}/oauth/token`, code_challenge_methods_supported: ['S256'] })
+    expect(server.scopes_supported).toEqual(['lists:read', 'lists:write', 'lists:share'])
+
+    const anonymous = await call('/api/v1/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    expect(anonymous.status).toBe(401)
+    expect(anonymous.headers.get('WWW-Authenticate')).toContain(`resource_metadata="${APP}/.well-known/oauth-protected-resource/api/v1/mcp"`)
+  })
+
+  it('sends people to sign in first, then asks for consent naming the app, where access goes and each permission', async () => {
+    const clientId = await registerClient('<b>Sneaky</b>')
+    const url = await authorizeUrl(clientId, 'v'.repeat(64))
+    const anonymous = await call(url)
+    expect(anonymous.status).toBe(302)
+    expect(anonymous.headers.get('Location')).toBe(`/auth/login?return=${encodeURIComponent(url)}`)
+
+    const { cookie } = await signIn()
+    const consent = await consentFor(cookie!, clientId, 'v'.repeat(64))
+    expect(consent.response.status).toBe(200)
+    expect(consent.html).toContain('&#60;b&#62;Sneaky&#60;/b&#62;')
+    expect(consent.html).not.toContain('<b>Sneaky')
+    expect(consent.html).toContain('client.example.test')
+    expect(consent.html).toContain('value="lists:write" checked')
+    expect(consent.html).toContain('value="lists:share" checked')
+    const csp = consent.response.headers.get('Content-Security-Policy')!
+    expect(csp).toContain("form-action 'self' https://client.example.test")
+    expect(csp).toContain("frame-ancestors 'none'")
+  })
+
+  it('sends a denial back to the app as access_denied', async () => {
+    const { cookie } = await signIn()
+    const clientId = await registerClient()
+    const consent = await consentFor(cookie!, clientId, 'v'.repeat(64))
+    const denied = await call('/oauth/authorize', { method: 'POST', cookie: consent.cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ handle: consent.handle, decision: 'deny' }).toString() })
+    const location = new URL(denied.headers.get('Location')!)
+    expect(location.origin + location.pathname).toBe(CLIENT_CALLBACK)
+    expect(location.searchParams.get('error')).toBe('access_denied')
+  })
+
+  it('lists only the tools a connection was granted and says why the rest are withheld', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const listed = await mcp(accessToken, 'tools/list')
+    const names = (listed.body.result.tools as { name: string }[]).map((entry) => entry.name)
+    expect(names).toContain('lists_create')
+    expect(names).toContain('labels_print_link')
+    expect(names).not.toContain('lists_share')
+
+    const context = await tool(accessToken, 'context_get')
+    const share = (context.structuredContent!.tools as { name: string, available: boolean, withheld?: { reason: string } }[]).find((entry) => entry.name === 'lists_share')
+    expect(share).toMatchObject({ available: false, withheld: { reason: 'scope' } })
+    expect(context.structuredContent!.account).toEqual({ email: 'jane@example.test' })
+
+    // A tool outside the grant cannot be called by name either.
+    expect((await tool(accessToken, 'lists_share', { id: crypto.randomUUID(), email: 'sam@example.test', role: 'viewer' })).isError).toBe(true)
+  })
+
+  it('imports a list the website then shows, and links to print it', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const created = await tool(accessToken, 'lists_create', {
+      name: 'Holiday cards',
+      text: 'Jane Doe\n1 Main St\n\nSam Roe\n2 Oak Ave',
+      settings: { sheet: '5160', boldFirstLine: true },
+    })
+    expect(created.isError).toBeFalsy()
+    const list = created.structuredContent!
+    expect(list).toMatchObject({ name: 'Holiday cards', entryCount: 2, url: `${APP}/lists/${list.id}`, printUrl: `${APP}/lists/${list.id}?print=1` })
+    expect(list.settings).toMatchObject({ sheet: '5160', boldFirstLine: true })
+
+    const { cookie } = await signIn()
+    const web = await (await call(`/api/lists/${list.id}`, { cookie })).json() as { list: { entries: { lines: string[] }[] } }
+    expect(web.list.entries.map((entry) => entry.lines)).toEqual([['Jane Doe', '1 Main St'], ['Sam Roe', '2 Oak Ave']])
+
+    const added = await tool(accessToken, 'lists_add_addresses', { id: list.id, addresses: [{ lines: ['Ann Lee', '3 Elm Rd'] }] })
+    expect((added.structuredContent!.entries as { lines: string[] }[]).at(-1)!.lines).toEqual(['Ann Lee', '3 Elm Rd'])
+
+    const print = await tool(accessToken, 'labels_print_link', { id: list.id, skip: 3, copies: 2 })
+    expect(print.structuredContent!.printUrl).toBe(`${APP}/lists/${list.id}?print=1&skip=3&copies=2`)
+  })
+
+  it('applies edits only against the revision it read, and hands back the current list when it changed', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const list = (await tool(accessToken, 'lists_create', { name: 'Edits', addresses: [{ lines: ['Old Name', '1 Main St'] }] })).structuredContent!
+    const entry = (list.entries as { id: string, rev: number }[])[0]!
+    const first = await tool(accessToken, 'lists_edit', { id: list.id, changes: [{ op: 'update', id: entry.id, rev: entry.rev, lines: ['New Name', '1 Main St'] }, { op: 'settings', settings: { fontSize: 9 } }] })
+    expect(first.structuredContent).toMatchObject({ saved: true, settings: { fontSize: 9 } })
+
+    const stale = await tool(accessToken, 'lists_edit', { id: list.id, changes: [{ op: 'update', id: entry.id, rev: entry.rev, lines: ['Stale', '1 Main St'] }] })
+    expect(stale.structuredContent!.saved).toBe(false)
+    expect((stale.structuredContent!.current.entries as { lines: string[] }[])[0]!.lines[0]).toBe('New Name')
+
+    expect((await tool(accessToken, 'lists_delete', { id: list.id, confirm: false })).isError).toBe(true)
+    expect((await tool(accessToken, 'lists_delete', { id: list.id, confirm: true })).structuredContent).toEqual({ deleted: true, id: list.id })
+  })
+
+  it('puts quick-label addresses after # in the link, never on the server', async () => {
+    const { accessToken } = await connect(['lists:read'])
+    const quick = await tool(accessToken, 'labels_quick_link', { addresses: [{ lines: ['Zoë Brontë', '5 Rue Haute'] }, { lines: ['Skip Me'], include: false }], settings: { sheet: '5160', skip: 2 } })
+    const url = new URL(quick.structuredContent!.url as string)
+    expect(url.origin + url.pathname).toBe(`${APP}/`)
+    expect(url.search).toBe('')
+    const encoded = url.hash.replace('#labels=', '').replace(/-/g, '+').replace(/_/g, '/')
+    const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))))
+    expect(payload).toEqual({ v: 1, labels: [['Zoë Brontë', '5 Rue Haute']], settings: { sheet: '5160', skip: 2 } })
+  })
+
+  it('shares only with the sharing permission', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write', 'lists:share'])
+    const list = (await tool(accessToken, 'lists_create', { name: 'Shared' })).structuredContent!
+    const shared = await tool(accessToken, 'lists_share', { id: list.id, email: 'sam@example.test', role: 'editor' })
+    expect(shared.isError).toBeFalsy()
+    expect((await tool(accessToken, 'lists_get', { id: list.id })).structuredContent!.members).toMatchObject([{ email: 'sam@example.test', role: 'editor', pending: true }])
+    expect((await tool(accessToken, 'lists_share', { id: list.id, email: 'jane@example.test', role: 'viewer' })).isError).toBe(true)
+  })
+
+  it('refuses to refresh once the provider no longer vouches for the person, and ends the grant', async () => {
+    const { refreshToken, clientId } = await connect(['lists:read'])
+    const refresh = () => call('/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId }).toString() })
+
+    provider.status = 'down'
+    expect((await refresh()).status).toBe(503)
+    provider.status = { contract_version: 1, active: false, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    const refused = await refresh()
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ error: 'invalid_grant' })
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    expect((await refresh()).status).toBe(400)
+  })
+
+  it('cuts off a person the provider deleted: their grants end, so nothing refreshes', async () => {
+    const { refreshToken, clientId } = await connect(['lists:read'])
+    provider.tombstones = [{ id: 't-9', subject: '42' }]
+    expect(await reconcileTombstones(env)).toEqual({ deleted: 1, failed: 0 })
+    const refresh = await call('/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: clientId }).toString() })
+    expect(refresh.status).toBe(400)
+  })
+
+  it('refuses a still-valid token once the person is gone here, without waiting for revocation to spread', async () => {
+    const { accessToken } = await connect(['lists:read'])
+    expect((await mcp(accessToken, 'tools/list')).status).toBe(200)
+    // KV revocations can take up to a minute to reach every location; the person check cannot.
+    await env.DB.prepare('DELETE FROM people WHERE subject = ?').bind('42').run()
+    expect((await mcp(accessToken, 'tools/list')).status).toBe(401)
+  })
+
+  it('rate-limits anonymous OAuth endpoints', async () => {
+    env.OAUTH_LIMIT = { limit: async () => ({ success: false }) } as unknown as RateLimit
+    const response = await call('/oauth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+    expect(response.status).toBe(429)
+    expect(response.headers.get('Retry-After')).toBe('60')
   })
 })

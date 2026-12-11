@@ -1,8 +1,12 @@
+import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
+
 import { callback, login, logout } from './auth'
 import { type Env, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
 import * as lists from './lists'
+import { mcpHandler } from './mcp'
 import * as members from './members'
+import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
 import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
 
@@ -92,6 +96,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   const path = new URL(request.url).pathname
 
   try {
+    if (path === '/oauth/authorize') {
+      return await authorize(request, env as OAuthEnv)
+    }
     if (path === '/auth/login' && request.method === 'GET') {
       return await login(request, env)
     }
@@ -104,7 +111,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (path.startsWith('/api/')) {
       return await api(request, env, path)
     }
-    if (path.startsWith('/auth/')) {
+    if (path.startsWith('/auth/') || path.startsWith('/oauth/') || path.startsWith('/.well-known/')) {
       return error(404, 'not_found', 'Not found.')
     }
   } catch (cause) {
@@ -119,9 +126,30 @@ async function route(request: Request, env: Env): Promise<Response> {
   return env.ASSETS.fetch(request)
 }
 
+const site = { fetch: (request: Request, env: Env) => route(request, env) }
+
+// The OAuth library answers its own endpoints (discovery, registration, token) and checks agent
+// tokens on the MCP route; everything else, /oauth/authorize included, reaches `site`. One
+// provider per configured origin, since its metadata names this site's URLs.
+const providers = new Map<string, OAuthProvider<Env>>()
+
+function providerFor(env: Env): OAuthProvider<Env> {
+  let provider = providers.get(env.APP_URL)
+  if (!provider) {
+    provider = new OAuthProvider<Env>(oauthOptions(env, { apiHandler: mcpHandler, defaultHandler: site }))
+    providers.set(env.APP_URL, provider)
+  }
+
+  return provider
+}
+
 export default {
-  async fetch(request, env): Promise<Response> {
-    return withSecurityHeaders(await route(request, env))
+  async fetch(request, env, context): Promise<Response> {
+    if (await overLimit(request, env)) {
+      return withSecurityHeaders(error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { 'Retry-After': '60' }))
+    }
+
+    return withSecurityHeaders(await providerFor(env).fetch(request, env, context))
   },
 
   async scheduled(_controller, env, context): Promise<void> {

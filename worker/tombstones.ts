@@ -1,11 +1,13 @@
 import { type Env, providerConfig } from './env'
+import { revokeAllGrants } from './oauth'
 import { forgetPerson } from './store'
 import { acknowledgeTombstone, pendingTombstones } from './provider'
 
 const MAX_PAGES_PER_RUN = 10
 
 /**
- * Delete what people deleted at the identity provider left here (their lists, memberships, name), then acknowledge each
+ * Delete what people deleted at the identity provider left here (their lists, memberships, name,
+ * agent connections), then acknowledge each
  * deletion. A deletion is acknowledged only after it is committed here; one that fails is left
  * for the next run, and the cursor still moves past it so it cannot hide later pages.
  */
@@ -23,6 +25,7 @@ export async function reconcileTombstones(env: Env): Promise<{ deleted: number, 
     for (const tombstone of result.tombstones) {
       try {
         await forgetPerson(env.DB, tombstone.subject)
+        await revokeAllGrants(env, tombstone.subject)
         await acknowledgeTombstone(config, tombstone.id)
         deleted += 1
       } catch (cause) {
