@@ -14,7 +14,12 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   Characters outside Windows-1252 (for example CJK) print as `?`, and the page says which
   labels were affected.
 - Signing in (OAuth 2 authorization code with PKCE, through the operator's identity provider)
-  lets you save named lists to your account.
+  lets you keep lists of up to 1,000 addresses: edit, tick and untick addresses for a print,
+  search, add more by pasting, rename, copy, delete and download as CSV.
+- Lists can be shared, by email address, with up to 25 people who can view or edit. Nobody is
+  emailed: the owner sends the link, and the list appears for whoever signs in with that
+  address, provided the identity provider has verified it. Members can leave; only the owner
+  can delete.
 
 ## How it is built
 
@@ -24,16 +29,26 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | --- | --- |
 | everything except below | static files from `dist/client` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
-| `/api/me`, `/api/lists[/:id]` | `worker/index.ts`, `worker/lists.ts`: saved lists in [D1](https://developers.cloudflare.com/d1/) |
-| hourly cron | `worker/tombstones.ts`: deletes the lists of people deleted at the identity provider |
+| `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
+| `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
+| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships and name of people deleted at the identity provider |
 
 The label logic (`src/lib/parser.ts`, `layout.ts`, `sheets.ts`) is shared by the on-screen preview
 and the PDF renderer (`src/lib/pdf.ts`), and the Worker reuses it to validate saved settings.
 
+A list is one D1 row holding its entries as a JSON array. Every change, in the browser and on
+the server, is a list of operations applied by `src/lib/entries.ts`: add, update, remove or move
+an entry, rename, change the layout. Each entry carries a revision, so edits by two people to
+different addresses merge, while a stale edit to the same address is refused with the current
+list. Writes are compare-and-swap on the list's version, and the operations are kept in
+`list_changes` with a full copy of the entries every 20 versions.
+
 Sessions are stateless: the cookie carries the provider subject, its credential generation and
 recovery epoch, and is HMAC-signed. The Worker re-asks the provider whether the person is still
 active at most every five minutes, and always before a write; a disabled, reset, deleted or
-rolled-back identity ends the session. No name or email is stored server-side.
+rolled-back identity ends the session. The provider's name and email for each person who
+signs in are kept (table `people`) to show who owns and changed a list, and are deleted with
+the person.
 
 ## Develop
 
@@ -45,6 +60,11 @@ cp .dev.vars.example .dev.vars     # sign-in stays hidden until the OAUTH_* valu
 pnpm db:migrate:local
 pnpm dev                           # Vite + the Worker in the local workerd runtime
 ```
+
+To try sign-in and lists locally, run `pnpm dev:provider` in another terminal and uncomment
+the three `OAUTH_*` lines in `.dev.vars`. `scripts/dev-provider.mjs` is a stand-in identity
+provider on `127.0.0.1:8788` that lets you sign in as one of a few made-up people. The Worker
+accepts a plain-HTTP issuer only when both it and the app run on loopback.
 
 Checks: `pnpm type-check`, `pnpm test` (Vitest; the Worker tests run against SQLite with the real
 migrations and a mocked provider), `pnpm build`.

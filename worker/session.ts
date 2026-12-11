@@ -18,6 +18,8 @@ export interface Session {
   sub: string
   name: string
   email: string
+  /** The provider vouched for `email` (shares made to that address may be claimed). */
+  ev: boolean
   cv: number
   re: number
   iat: number
@@ -32,7 +34,7 @@ function now(): number {
 
 function isSession(value: unknown): value is Session {
   const s = value as Partial<Session> | null
-  return typeof s === 'object' && s !== null && typeof s.sub === 'string' && typeof s.name === 'string' && typeof s.email === 'string'
+  return typeof s === 'object' && s !== null && typeof s.sub === 'string' && typeof s.name === 'string' && typeof s.email === 'string' && typeof s.ev === 'boolean'
     && [s.cv, s.re, s.iat, s.exp, s.chk].every((n) => typeof n === 'number' && Number.isInteger(n))
 }
 
@@ -52,6 +54,7 @@ export function newSession(identity: ProviderIdentity): Session {
     sub: identity.sub,
     name: identity.name,
     email: identity.email,
+    ev: identity.emailVerified,
     cv: identity.credentialVersion,
     re: identity.recoveryEpoch,
     iat: issued,

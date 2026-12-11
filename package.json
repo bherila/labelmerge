@@ -16,13 +16,15 @@
     "db:migrate:local": "wrangler d1 migrations apply labelmerge --local",
     "db:migrate:remote": "wrangler d1 migrations apply labelmerge --remote",
     "deploy": "vite build && wrangler deploy",
-    "cf-typegen": "wrangler types worker/worker-configuration.d.ts"
+    "cf-typegen": "wrangler types worker/worker-configuration.d.ts",
+    "dev:provider": "node scripts/dev-provider.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.80.0",
     "pdf-lib": "^1.17.1",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "react-router": "^8.5.4"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.72.1",

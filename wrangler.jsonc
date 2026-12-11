@@ -17,7 +17,7 @@
     {
       "binding": "DB",
       "database_name": "labelmerge",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "d93ee10b-a4ec-47a8-a0ae-4bbd82956ee8",
       "migrations_dir": "migrations"
     }
   ],

@@ -79,7 +79,15 @@ export function buildJob(addresses: string, settingsInput: LabelSettings): Job {
     return empty(`The address list is longer than ${MAX_INPUT_CHARACTERS.toLocaleString('en-US')} characters.`)
   }
 
-  const parsed = parseLabels(addresses, settings.parserMode)
+  return buildJobFromLabels(parseLabels(addresses, settings.parserMode), settings)
+}
+
+/** A print job from labels already split into lines (a saved list's ticked entries). */
+export function buildJobFromLabels(parsed: Label[], settingsInput: LabelSettings): Job {
+  const settings = normalizeSettings(settingsInput)
+  const spec = sheetFor(settings.sheet)
+  const empty = (error: string | null): Job => ({ spec, settings, slots: [], labelCount: 0, pageCount: 0, error })
+
   if (parsed.length === 0) {
     return empty(null)
   }

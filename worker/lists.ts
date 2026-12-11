@@ -1,124 +1,125 @@
-import { MAX_INPUT_CHARACTERS, normalizeSettings } from '../src/lib/layout'
+import { MAX_ENTRIES, cleanLines, cleanName, normalizeListSettings, parseOps } from '../src/lib/entries'
 import { BadRequest, json } from './http'
+import { membersOf } from './members'
+import * as store from './store'
 
-export const MAX_LISTS_PER_PERSON = 200
-export const MAX_NAME_LENGTH = 120
-
-interface Row {
-  id: string
-  name: string
-  addresses: string
-  settings: string
-  version: number
-  created_at: string
-  updated_at: string
+function fields(body: unknown): Record<string, unknown> {
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
 }
 
-type Summary = Omit<Row, 'addresses' | 'settings'>
-
-function summary(row: Summary) {
-  return { id: row.id, name: row.name, version: row.version, createdAt: row.created_at, updatedAt: row.updated_at }
-}
-
-function full(row: Row) {
-  let settings: unknown = null
-  try {
-    settings = JSON.parse(row.settings)
-  } catch {
-    // Unreadable stored settings fall back to the defaults below.
+function storeError(cause: unknown): Response {
+  if (cause instanceof store.StoreError) {
+    return json({ error: cause.code, message: cause.message, ...cause.detail }, cause.status)
   }
-
-  return { ...summary(row), addresses: row.addresses, settings: normalizeSettings(settings) }
+  throw cause
 }
-
-interface ListInput {
-  name: string
-  addresses: string
-  settings: string
-}
-
-function validate(body: unknown): ListInput {
-  const input = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
-  const name = typeof input.name === 'string' ? input.name.trim().replace(/\s+/g, ' ') : ''
-  if (name === '' || name.length > MAX_NAME_LENGTH) {
-    throw new BadRequest('invalid_name', `Give the list a name of 1 to ${MAX_NAME_LENGTH} characters.`)
-  }
-  if (typeof input.addresses !== 'string' || input.addresses.length > MAX_INPUT_CHARACTERS) {
-    throw new BadRequest('invalid_addresses', `The address list must be text of at most ${MAX_INPUT_CHARACTERS.toLocaleString('en-US')} characters.`)
-  }
-
-  return { name, addresses: input.addresses, settings: JSON.stringify(normalizeSettings(input.settings)) }
-}
-
-function expectedVersion(body: unknown): number {
-  const version = (body as Record<string, unknown> | null)?.version
-  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
-    throw new BadRequest('invalid_version', 'Send the version of the list you edited.')
-  }
-
-  return version
-}
-
-const notFound = () => json({ error: 'not_found', message: 'No such list.' }, 404)
 
 export async function index(db: D1Database, subject: string): Promise<Response> {
-  const { results } = await db
-    .prepare('SELECT id, name, version, created_at, updated_at FROM address_lists WHERE subject = ? ORDER BY updated_at DESC')
-    .bind(subject)
-    .all<Summary>()
-
-  return json({ lists: results.map(summary) })
+  return json({ lists: await store.index(db, subject) })
 }
 
 export async function show(db: D1Database, subject: string, id: string): Promise<Response> {
-  const row = await db.prepare('SELECT * FROM address_lists WHERE id = ? AND subject = ?').bind(id, subject).first<Row>()
+  const found = await store.access(db, id, subject)
+  if (!found) {
+    return json({ error: 'not_found', message: 'No such list.' }, 404)
+  }
+  const { row, role, memberId } = found
+  const document = store.documentOf(row)
+  const people = await store.namesFor(db, [row.owner_subject, row.updated_by, ...document.entries.map((entry) => entry.updatedBy)])
+  // Only the owner sees who else has the list; a member gets their own membership, to leave it.
+  const sharing = role === 'owner' ? { members: await membersOf(db, row.id) } : { membershipId: memberId }
 
-  return row ? json({ list: full(row) }) : notFound()
+  return json({
+    list: {
+      id: row.id,
+      role,
+      ownerSubject: row.owner_subject,
+      version: row.version,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by,
+      ...document,
+      people,
+      ...sharing,
+    },
+  })
 }
 
 export async function create(db: D1Database, subject: string, body: unknown): Promise<Response> {
-  const input = validate(body)
-  const id = crypto.randomUUID()
-  const at = new Date().toISOString()
-  // The cap is checked inside the insert itself, so two concurrent saves cannot both slip past it.
-  const result = await db
-    .prepare(`INSERT INTO address_lists (id, subject, name, addresses, settings, version, created_at, updated_at)
-      SELECT ?, ?, ?, ?, ?, 1, ?, ? WHERE (SELECT COUNT(*) FROM address_lists WHERE subject = ?) < ?`)
-    .bind(id, subject, input.name, input.addresses, input.settings, at, at, subject, MAX_LISTS_PER_PERSON)
-    .run()
-  if (result.meta.changes !== 1) {
-    return json({ error: 'too_many_lists', message: `You can keep up to ${MAX_LISTS_PER_PERSON} lists. Delete one to save another.` }, 409)
+  const input = fields(body)
+  const name = cleanName(input.name)
+  if (!name) {
+    throw new BadRequest('invalid_name', 'Give the list a name of 1 to 120 characters.')
   }
+  const raw = input.entries ?? []
+  if (!Array.isArray(raw) || raw.length > MAX_ENTRIES) {
+    throw new BadRequest('invalid_entries', `A list can have at most ${MAX_ENTRIES} addresses.`)
+  }
+  const entries = raw.map((item: unknown) => {
+    const entry = fields(item)
+    const lines = cleanLines(entry.lines)
+    if (!lines || (entry.include !== undefined && typeof entry.include !== 'boolean')) {
+      throw new BadRequest('invalid_entries', 'Each address needs 1 to 12 lines of at most 200 characters.')
+    }
 
-  return show(db, subject, id).then((response) => new Response(response.body, { status: 201, headers: response.headers }))
+    return { lines, include: entry.include !== false }
+  })
+
+  try {
+    const id = await store.create(db, subject, name, normalizeListSettings(input.settings), entries)
+    const response = await show(db, subject, id)
+
+    return new Response(response.body, { status: 201, headers: response.headers })
+  } catch (cause) {
+    return storeError(cause)
+  }
 }
 
-/** Replace a list, only if it is still at the version the editor loaded (no lost updates). */
 export async function update(db: D1Database, subject: string, id: string, body: unknown): Promise<Response> {
-  const input = validate(body)
-  const version = expectedVersion(body)
-  const result = await db
-    .prepare(`UPDATE address_lists SET name = ?, addresses = ?, settings = ?, version = version + 1, updated_at = ?
-      WHERE id = ? AND subject = ? AND version = ?`)
-    .bind(input.name, input.addresses, input.settings, new Date().toISOString(), id, subject, version)
-    .run()
-  if (result.meta.changes === 1) {
-    return show(db, subject, id)
+  const ops = parseOps(fields(body).ops)
+  if (!ops) {
+    throw new BadRequest('invalid_ops', 'The changes were not understood.')
+  }
+  try {
+    await store.patch(db, id, subject, ops)
+  } catch (cause) {
+    const response = storeError(cause)
+    if (response.status !== 409) {
+      return response
+    }
+    // Hand back the current list with a conflict, so the editor can show what changed.
+    const current = await show(db, subject, id)
+    const conflict = await response.json() as Record<string, unknown>
+    const latest = current.ok ? await current.json() as Record<string, unknown> : {}
+
+    return json({ ...conflict, ...latest }, 409)
   }
 
-  const current = await db.prepare('SELECT * FROM address_lists WHERE id = ? AND subject = ?').bind(id, subject).first<Row>()
+  return show(db, subject, id)
+}
 
-  return current
-    ? json({ error: 'conflict', message: 'This list was changed somewhere else since you opened it.', list: full(current) }, 409)
-    : notFound()
+export async function copy(db: D1Database, subject: string, id: string, body: unknown): Promise<Response> {
+  const requested = fields(body).name
+  const name = requested === undefined ? null : cleanName(requested)
+  if (requested !== undefined && !name) {
+    throw new BadRequest('invalid_name', 'Give the copy a name of 1 to 120 characters.')
+  }
+  try {
+    const copyId = await store.copy(db, id, subject, name)
+    const response = await show(db, subject, copyId)
+
+    return new Response(response.body, { status: 201, headers: response.headers })
+  } catch (cause) {
+    return storeError(cause)
+  }
 }
 
 export async function destroy(db: D1Database, subject: string, id: string): Promise<Response> {
-  const result = await db.prepare('DELETE FROM address_lists WHERE id = ? AND subject = ?').bind(id, subject).run()
+  try {
+    await store.remove(db, id, subject)
+  } catch (cause) {
+    return storeError(cause)
+  }
 
-  return result.meta.changes === 1 ? new Response(null, { status: 204, headers: { 'Cache-Control': 'private, no-store' } }) : notFound()
-}
-
-export async function deleteEverythingFor(db: D1Database, subject: string): Promise<void> {
-  await db.prepare('DELETE FROM address_lists WHERE subject = ?').bind(subject).run()
+  return new Response(null, { status: 204, headers: { 'Cache-Control': 'private, no-store' } })
 }

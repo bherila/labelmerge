@@ -1,21 +1,50 @@
-import type { LabelSettings } from './layout'
+import type { Entry, ListSettings, Op } from './entries'
 
 export interface Me {
   signInAvailable: boolean
-  user: { name: string, email: string } | null
+  user: { subject: string, name: string, email: string } | null
 }
+
+export type Role = 'owner' | 'editor' | 'viewer'
 
 export interface ListSummary {
   id: string
   name: string
+  role: Role
+  ownerName: string | null
+  entryCount: number
+  memberCount: number
+  membershipId: string | null
   version: number
-  createdAt: string
   updatedAt: string
 }
 
-export interface SavedList extends ListSummary {
-  addresses: string
-  settings: LabelSettings
+export interface ListDetail {
+  id: string
+  name: string
+  role: Role
+  ownerSubject: string
+  settings: ListSettings
+  entries: Entry[]
+  version: number
+  createdAt: string
+  updatedAt: string
+  updatedBy: string
+  /** Display names for the subjects this list mentions. */
+  people: Record<string, string>
+  /** Who the list is shared with; only the owner gets this. */
+  members?: Member[]
+  /** The caller's membership, when the list is shared with them. */
+  membershipId?: string | null
+}
+
+export interface Member {
+  id: string
+  email: string
+  role: 'viewer' | 'editor'
+  name: string | null
+  pending: boolean
+  addedAt: string
 }
 
 export class ApiError extends Error {
@@ -27,7 +56,6 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    credentials: 'same-origin',
     headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
   })
   if (response.status === 204) {
@@ -42,13 +70,22 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+const list = (body: { list: ListDetail }) => body.list
+
 export const api = {
   me: () => request<Me>('/api/me'),
   lists: () => request<{ lists: ListSummary[] }>('/api/lists').then((body) => body.lists),
-  list: (id: string) => request<{ list: SavedList }>(`/api/lists/${id}`).then((body) => body.list),
-  create: (input: { name: string, addresses: string, settings: LabelSettings }) =>
-    request<{ list: SavedList }>('/api/lists', { method: 'POST', body: JSON.stringify(input) }).then((body) => body.list),
-  update: (id: string, input: { name: string, addresses: string, settings: LabelSettings, version: number }) =>
-    request<{ list: SavedList }>(`/api/lists/${id}`, { method: 'PUT', body: JSON.stringify(input) }).then((body) => body.list),
+  list: (id: string) => request<{ list: ListDetail }>(`/api/lists/${id}`).then(list),
+  create: (input: { name: string, settings?: Partial<ListSettings>, entries?: { lines: string[], include?: boolean }[] }) =>
+    request<{ list: ListDetail }>('/api/lists', { method: 'POST', body: JSON.stringify(input) }).then(list),
+  patch: (id: string, ops: Op[]) => request<{ list: ListDetail }>(`/api/lists/${id}`, { method: 'PATCH', body: JSON.stringify({ ops }) }).then(list),
+  copy: (id: string, name?: string) =>
+    request<{ list: ListDetail }>(`/api/lists/${id}/copy`, { method: 'POST', body: JSON.stringify(name ? { name } : {}) }).then(list),
   remove: (id: string) => request<void>(`/api/lists/${id}`, { method: 'DELETE' }),
+  share: (id: string, email: string, role: Member['role']) =>
+    request<{ members: Member[] }>(`/api/lists/${id}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }).then((body) => body.members),
+  setRole: (id: string, memberId: string, role: Member['role']) =>
+    request<{ members: Member[] }>(`/api/lists/${id}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify({ role }) }).then((body) => body.members),
+  unshare: (id: string, memberId: string) =>
+    request<{ members: Member[] } | undefined>(`/api/lists/${id}/members/${memberId}`, { method: 'DELETE' }).then((body) => body?.members ?? []),
 }

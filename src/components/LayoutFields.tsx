@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react'
+
+import { type LabelSettings, MAX_FONT_SIZE, MAX_LABELS, MIN_FONT_SIZE } from '../lib/layout'
+import { SHEETS, describeSheet, labelsPerPage, sheetFor } from '../lib/sheets'
+import { field } from './ui'
+
+/**
+ * A number typed as text, so a half-typed value is not snapped back while typing. With
+ * `commitOnBlur` the value is passed on only when the field loses focus or Enter is pressed.
+ */
+function NumberField({ value, onChange, commitOnBlur = false, ...input }: {
+  value: number
+  onChange: (value: number) => void
+  commitOnBlur?: boolean
+} & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [text, setText] = useState(String(value))
+  useEffect(() => setText(String(value)), [value])
+  const commit = (raw: string) => {
+    const number = Number(raw)
+    if (raw.trim() !== '' && Number.isFinite(number)) {
+      onChange(number)
+    }
+  }
+
+  return (
+    <input
+      {...input}
+      type="number"
+      className={field}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value)
+        if (!commitOnBlur) {
+          commit(event.target.value)
+        }
+      }}
+      onBlur={() => {
+        if (commitOnBlur) {
+          commit(text)
+        }
+        setText(String(value))
+      }}
+      onKeyDown={(event) => {
+        if (commitOnBlur && event.key === 'Enter') {
+          commit(text)
+        }
+      }}
+    />
+  )
+}
+
+type Saved = Pick<LabelSettings, 'sheet' | 'fontSize' | 'verticalAlign' | 'boldFirstLine'>
+type PerPrint = Pick<LabelSettings, 'skip' | 'copies'>
+
+/**
+ * Sheet and text settings (saved with a list) and skip/copies (chosen for each print). The parser
+ * choice only matters for pasted text, so it is shown only when `onParserMode` is given.
+ */
+export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, readOnly = false, commitOnBlur = false }: {
+  settings: LabelSettings
+  onSaved: (patch: Partial<Saved>) => void
+  onPerPrint: (patch: Partial<PerPrint>) => void
+  onParserMode?: (mode: LabelSettings['parserMode']) => void
+  readOnly?: boolean
+  commitOnBlur?: boolean
+}) {
+  const perPage = labelsPerPage(sheetFor(settings.sheet))
+  const hint = 'mt-1 block text-xs text-slate-600 dark:text-slate-400'
+
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <label className="text-sm sm:col-span-2">
+        Avery sheet
+        <select className={field} disabled={readOnly} value={settings.sheet} onChange={(event) => onSaved({ sheet: event.target.value })}>
+          {Object.keys(SHEETS).map((sheet) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)}
+        </select>
+      </label>
+      {onParserMode && (
+        <label className="text-sm">
+          Read the list as
+          <select className={field} value={settings.parserMode} onChange={(event) => onParserMode(event.target.value as LabelSettings['parserMode'])}>
+            <option value="auto">Detect automatically</option>
+            <option value="delimited">Rows (CSV or spreadsheet)</option>
+            <option value="blocks">Blocks separated by blank lines</option>
+          </select>
+        </label>
+      )}
+      <label className="text-sm">
+        Vertical alignment
+        <select className={field} disabled={readOnly} value={settings.verticalAlign} onChange={(event) => onSaved({ verticalAlign: event.target.value === 'center' ? 'center' : 'top' })}>
+          <option value="top">Top</option>
+          <option value="center">Center</option>
+        </select>
+      </label>
+      <label className="text-sm">
+        Font size (pt)
+        <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={MIN_FONT_SIZE} max={MAX_FONT_SIZE} step={0.5} value={settings.fontSize} onChange={(fontSize) => onSaved({ fontSize })} />
+        <span className={hint}>Long labels shrink to fit.</span>
+      </label>
+      <label className="text-sm">
+        Skip labels on the first sheet
+        <NumberField inputMode="numeric" min={0} max={perPage - 1} value={settings.skip} onChange={(skip) => onPerPrint({ skip })} />
+        <span className={hint}>For a sheet that is partly used.</span>
+      </label>
+      <label className="text-sm">
+        Copies of the first label
+        <NumberField inputMode="numeric" min={1} max={MAX_LABELS} value={settings.copies} onChange={(copies) => onPerPrint({ copies })} />
+        <span className={hint}>Handy for return-address labels.</span>
+      </label>
+      <label className="flex items-center gap-2 self-center text-sm">
+        <input type="checkbox" className="size-4" disabled={readOnly} checked={settings.boldFirstLine} onChange={(event) => onSaved({ boldFirstLine: event.target.checked })} />
+        Bold first line
+      </label>
+    </div>
+  )
+}
