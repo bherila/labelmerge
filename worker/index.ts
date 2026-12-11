@@ -2,11 +2,12 @@ import { callback, login, logout } from './auth'
 import { type Env, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
 import * as lists from './lists'
+import * as members from './members'
 import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy)?$`)
+const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID}))?)?$`)
 
 function withCookie(response: Response, setCookie: string | null): Response {
   if (setCookie === null) {
@@ -47,20 +48,35 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (auth.kind === 'anonymous') {
     return withCookie(error(401, 'unauthenticated', 'Sign in to use saved lists.'), auth.setCookie)
   }
-  const subject = auth.session.sub
+  const { sub: subject, email, ev } = auth.session
   const match = LIST_PATH.exec(path)
   const id = match?.[1]
-  const action = match?.[2]
+  const action = match?.[2]?.startsWith('/members') ? '/members' : match?.[2]
+  const memberId = match?.[3]
+  // Shares made to this person's verified address become theirs when they look at their lists.
+  const claim = () => members.claimShares(env.DB, subject, email, ev)
 
   let response: Response
   if (path === '/api/lists' && method === 'GET') {
+    await claim()
     response = await lists.index(env.DB, subject)
   } else if (path === '/api/lists' && method === 'POST') {
     response = await lists.create(env.DB, subject, await readJson(request))
   } else if (id && action === '/copy' && method === 'POST') {
     response = await lists.copy(env.DB, subject, id, await readJson(request))
+  } else if (id && action === '/members' && !memberId && method === 'POST') {
+    response = await members.add(env.DB, subject, email, id, await readJson(request))
+  } else if (id && memberId && method === 'PATCH') {
+    response = await members.update(env.DB, subject, id, memberId, await readJson(request))
+  } else if (id && memberId && method === 'DELETE') {
+    response = await members.remove(env.DB, subject, id, memberId)
   } else if (id && !action && method === 'GET') {
     response = await lists.show(env.DB, subject, id)
+    if (response.status === 404 && ev) {
+      // Opened from a shared link before the list was claimed.
+      await claim()
+      response = await lists.show(env.DB, subject, id)
+    }
   } else if (id && !action && method === 'PATCH') {
     response = await lists.update(env.DB, subject, id, await readJson(request))
   } else if (id && !action && method === 'DELETE') {

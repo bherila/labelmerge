@@ -1,4 +1,4 @@
-import { Copy, Pencil, Plus, Trash2, Users } from 'lucide-react'
+import { Copy, LogOut, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
@@ -73,6 +73,21 @@ export function Lists() {
               <button type="button" className={smallButton} disabled={busy} aria-label={`Copy ${list.name}`} onClick={() => void act(() => api.copy(list.id))}>
                 <Copy className="size-3.5" aria-hidden />Copy
               </button>
+              {!mine && list.membershipId && (
+                <button
+                  type="button"
+                  className={smallButton}
+                  disabled={busy}
+                  aria-label={`Leave ${list.name}`}
+                  onClick={() => {
+                    if (window.confirm(`Leave “${list.name}”? You will need the owner to share it again.`)) {
+                      void act(() => api.unshare(list.id, list.membershipId!))
+                    }
+                  }}
+                >
+                  <LogOut className="size-3.5" aria-hidden />Leave
+                </button>
+              )}
               {mine && (
                 <button
                   type="button"

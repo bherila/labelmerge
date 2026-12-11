@@ -430,6 +430,106 @@ describe('saved lists', () => {
   })
 })
 
+describe('sharing', () => {
+  const as = async (sub: string, extra: Partial<Session> = {}) => {
+    provider.status = { contract_version: 1, active: true, subject: sub, credential_version: 1, recovery_epoch: 1 }
+    return sessionFor({ sub, cv: 1, name: `Person ${sub}`, email: `p${sub}@example.test`, ...extra })
+  }
+  const owner = async () => {
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    return sessionFor()
+  }
+  const addMember = (cookie: string, id: string, body: unknown) => call(`/api/lists/${id}/members`, { method: 'POST', cookie, body: JSON.stringify(body) })
+  type Members = { members: { id: string, email: string, role: string, name: string | null, pending: boolean }[] }
+
+  it('shares by address; the list appears once someone signs in with that verified address', async () => {
+    const list = await createList(await owner())
+    const added = await addMember(await owner(), list.id, { email: ' P7@Example.TEST ', role: 'editor' })
+    expect(added.status).toBe(201)
+    expect(await added.json()).toEqual({ members: [expect.objectContaining({ email: 'p7@example.test', role: 'editor', name: null, pending: true })] })
+
+    // Someone else, and the same address unverified, get nothing.
+    expect(await (await call('/api/lists', { cookie: await as('8') })).json()).toEqual({ lists: [] })
+    expect(await (await call('/api/lists', { cookie: await as('7', { ev: false }) })).json()).toEqual({ lists: [] })
+    expect((await call(`/api/lists/${list.id}`, { cookie: await as('7', { ev: false }) })).status).toBe(404)
+
+    const member = await as('7')
+    const index = await (await call('/api/lists', { cookie: member })).json() as { lists: { id: string, role: string, ownerName: string | null }[] }
+    expect(index.lists).toEqual([expect.objectContaining({ id: list.id, role: 'editor' })])
+    expect((await patchList(member, list.id, [{ op: 'rename', name: 'By member' }])).status).toBe(200)
+    const shown = await (await call(`/api/lists/${list.id}`, { cookie: member })).json() as { list: Record<string, unknown> }
+    expect(shown.list).not.toHaveProperty('members')
+    expect(shown.list.membershipId).toEqual(expect.any(String))
+
+    await env.DB.prepare("INSERT INTO people (subject, name, email, email_verified, last_seen_at) VALUES ('7', 'Sam', 'p7@example.test', 1, 'now')").run()
+    const seen = await (await call(`/api/lists/${list.id}`, { cookie: await owner() })).json() as { list: Members }
+    expect(seen.list.members).toEqual([expect.objectContaining({ email: 'p7@example.test', name: 'Sam', pending: false })])
+  })
+
+  it('claims a share when the link is opened before the lists page', async () => {
+    const list = await createList(await owner())
+    await addMember(await owner(), list.id, { email: 'p7@example.test' })
+    const opened = await call(`/api/lists/${list.id}`, { cookie: await as('7') })
+    expect(opened.status).toBe(200)
+    expect(await opened.json()).toMatchObject({ list: { role: 'viewer' } })
+  })
+
+  it('claims shares at sign-in, but never for the owner or someone already a member', async () => {
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const theirs = await createList(await as('7'))
+    const mine = await createList(await owner())
+    await addMember(await as('7'), theirs.id, { email: 'jane@example.test', role: 'editor' })
+    await env.DB.prepare("INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES ('m1', ?, 'jane@example.test', NULL, 'viewer', '42', 'now')").bind(mine.id).run()
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    await signIn()
+    const rows = await env.DB.prepare('SELECT list_id, subject FROM list_members ORDER BY list_id = ?').bind(theirs.id).all<{ list_id: string, subject: string | null }>()
+    expect(rows.results).toEqual([{ list_id: mine.id, subject: null }, { list_id: theirs.id, subject: '42' }])
+  })
+
+  it('lets the owner change roles and remove people, and members leave', async () => {
+    const list = await createList(await owner())
+    await addMember(await owner(), list.id, { email: 'p7@example.test', role: 'editor' })
+    const { members } = await (await addMember(await owner(), list.id, { email: 'p8@example.test' })).json() as Members
+    const seven = members.find((member) => member.email === 'p7@example.test')
+    const sam = members.find((member) => member.email === 'p8@example.test')
+    await call('/api/lists', { cookie: await as('7') })
+    await call('/api/lists', { cookie: await as('8') })
+
+    const demoted = await call(`/api/lists/${list.id}/members/${seven!.id}`, { method: 'PATCH', cookie: await owner(), body: JSON.stringify({ role: 'viewer' }) })
+    expect(demoted.status).toBe(200)
+    expect((await patchList(await as('7'), list.id, [{ op: 'rename', name: 'x' }])).status).toBe(403)
+
+    // A member cannot remove someone else, or change roles.
+    expect((await call(`/api/lists/${list.id}/members/${sam!.id}`, { method: 'DELETE', cookie: await as('7') })).status).toBe(403)
+    expect((await call(`/api/lists/${list.id}/members/${sam!.id}`, { method: 'PATCH', cookie: await as('7'), body: '{"role":"editor"}' })).status).toBe(403)
+
+    const membershipId = ((await (await call(`/api/lists/${list.id}`, { cookie: await as('7') })).json()) as { list: { membershipId: string } }).list.membershipId
+    expect((await call(`/api/lists/${list.id}/members/${membershipId}`, { method: 'DELETE', cookie: await as('7') })).status).toBe(204)
+    expect((await call(`/api/lists/${list.id}`, { cookie: await as('7') })).status).toBe(404)
+
+    const removed = await call(`/api/lists/${list.id}/members/${sam!.id}`, { method: 'DELETE', cookie: await owner() })
+    expect(await removed.json()).toEqual({ members: [] })
+    expect(await (await call('/api/lists', { cookie: await as('8') })).json()).toEqual({ lists: [] })
+  })
+
+  it('leaves sharing to the owner and refuses bad, duplicate or too many shares', async () => {
+    const list = await createList(await owner())
+    await addMember(await owner(), list.id, { email: 'p7@example.test', role: 'editor' })
+    await call('/api/lists', { cookie: await as('7') })
+    expect((await addMember(await as('7'), list.id, { email: 'x@example.test' })).status).toBe(403)
+    expect((await addMember(await as('9'), list.id, { email: 'x@example.test' })).status).toBe(404)
+    expect((await addMember(await owner(), list.id, { email: 'p7@example.test' })).status).toBe(409)
+    expect((await addMember(await owner(), list.id, { email: 'JANE@example.test' })).status).toBe(422)
+    expect((await addMember(await owner(), list.id, { email: 'not an address' })).status).toBe(422)
+    expect((await addMember(await owner(), list.id, { email: 'y@example.test', role: 'admin' })).status).toBe(422)
+    for (let i = 1; i < 25; i += 1) {
+      expect((await addMember(await owner(), list.id, { email: `n${i}@example.test` })).status).toBe(201)
+    }
+    const full = await addMember(await owner(), list.id, { email: 'one-more@example.test' })
+    expect(await full.json()).toMatchObject({ error: 'too_many_members' })
+  })
+})
+
 describe('provider deletions', () => {
   it('removes the person\'s lists, memberships and name before acknowledging, and leaves others alone', async () => {
     const mine = await createList(await sessionFor())

@@ -14,6 +14,7 @@ export interface ListSummary {
   ownerName: string | null
   entryCount: number
   memberCount: number
+  membershipId: string | null
   version: number
   updatedAt: string
 }
@@ -31,6 +32,19 @@ export interface ListDetail {
   updatedBy: string
   /** Display names for the subjects this list mentions. */
   people: Record<string, string>
+  /** Who the list is shared with; only the owner gets this. */
+  members?: Member[]
+  /** The caller's membership, when the list is shared with them. */
+  membershipId?: string | null
+}
+
+export interface Member {
+  id: string
+  email: string
+  role: 'viewer' | 'editor'
+  name: string | null
+  pending: boolean
+  addedAt: string
 }
 
 export class ApiError extends Error {
@@ -68,4 +82,10 @@ export const api = {
   copy: (id: string, name?: string) =>
     request<{ list: ListDetail }>(`/api/lists/${id}/copy`, { method: 'POST', body: JSON.stringify(name ? { name } : {}) }).then(list),
   remove: (id: string) => request<void>(`/api/lists/${id}`, { method: 'DELETE' }),
+  share: (id: string, email: string, role: Member['role']) =>
+    request<{ members: Member[] }>(`/api/lists/${id}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }).then((body) => body.members),
+  setRole: (id: string, memberId: string, role: Member['role']) =>
+    request<{ members: Member[] }>(`/api/lists/${id}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify({ role }) }).then((body) => body.members),
+  unshare: (id: string, memberId: string) =>
+    request<{ members: Member[] } | undefined>(`/api/lists/${id}/members/${memberId}`, { method: 'DELETE' }).then((body) => body?.members ?? []),
 }

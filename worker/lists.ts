@@ -1,5 +1,6 @@
 import { MAX_ENTRIES, cleanLines, cleanName, normalizeListSettings, parseOps } from '../src/lib/entries'
 import { BadRequest, json } from './http'
+import { membersOf } from './members'
 import * as store from './store'
 
 function fields(body: unknown): Record<string, unknown> {
@@ -22,9 +23,11 @@ export async function show(db: D1Database, subject: string, id: string): Promise
   if (!found) {
     return json({ error: 'not_found', message: 'No such list.' }, 404)
   }
-  const { row, role } = found
+  const { row, role, memberId } = found
   const document = store.documentOf(row)
   const people = await store.namesFor(db, [row.owner_subject, row.updated_by, ...document.entries.map((entry) => entry.updatedBy)])
+  // Only the owner sees who else has the list; a member gets their own membership, to leave it.
+  const sharing = role === 'owner' ? { members: await membersOf(db, row.id) } : { membershipId: memberId }
 
   return json({
     list: {
@@ -37,6 +40,7 @@ export async function show(db: D1Database, subject: string, id: string): Promise
       updatedBy: row.updated_by,
       ...document,
       people,
+      ...sharing,
     },
   })
 }

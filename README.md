@@ -16,6 +16,10 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
 - Signing in (OAuth 2 authorization code with PKCE, through the operator's identity provider)
   lets you keep lists of up to 1,000 addresses: edit, tick and untick addresses for a print,
   search, add more by pasting, rename, copy, delete and download as CSV.
+- Lists can be shared, by email address, with up to 25 people who can view or edit. Nobody is
+  emailed: the owner sends the link, and the list appears for whoever signs in with that
+  address, provided the identity provider has verified it. Members can leave; only the owner
+  can delete.
 
 ## How it is built
 
@@ -26,6 +30,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | everything except below | static files from `dist/client` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
+| `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
 | hourly cron | `worker/tombstones.ts`: deletes the lists, memberships and name of people deleted at the identity provider |
 
 The label logic (`src/lib/parser.ts`, `layout.ts`, `sheets.ts`) is shared by the on-screen preview

@@ -48,27 +48,9 @@ CREATE TABLE list_members (
   role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
   added_by TEXT NOT NULL,
   added_at TEXT NOT NULL,
-  claimed_at TEXT,
-  notified_at TEXT,
-  notify_error TEXT
+  claimed_at TEXT
 );
 CREATE UNIQUE INDEX list_members_list_email ON list_members (list_id, email);
 CREATE UNIQUE INDEX list_members_list_subject ON list_members (list_id, subject) WHERE subject IS NOT NULL;
 CREATE INDEX list_members_subject ON list_members (subject) WHERE subject IS NOT NULL;
 CREATE INDEX list_members_pending ON list_members (email) WHERE subject IS NULL;
-
--- Share notifications sent, for rate limits. Recipient addresses are stored only as keyed hashes.
-CREATE TABLE share_emails (
-  sender_subject TEXT NOT NULL,
-  recipient_hash TEXT NOT NULL,
-  list_id TEXT NOT NULL,
-  sent_at TEXT NOT NULL
-);
-CREATE INDEX share_emails_sender ON share_emails (sender_subject, sent_at);
-CREATE INDEX share_emails_recipient ON share_emails (recipient_hash, list_id, sent_at);
-
--- Addresses (keyed hashes) that asked for no more email from this site.
-CREATE TABLE email_suppressions (
-  recipient_hash TEXT PRIMARY KEY,
-  created_at TEXT NOT NULL
-);

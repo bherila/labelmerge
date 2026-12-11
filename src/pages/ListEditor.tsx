@@ -1,10 +1,11 @@
-import { ArrowLeft, Check, Copy, FileDown, Pencil, Plus, RotateCw, Search, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, Copy, FileDown, LogOut, Pencil, Plus, RotateCw, Search, Trash2, X } from 'lucide-react'
 import { useCallback, useDeferredValue, useEffect, useMemo, useReducer, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { LayoutFields } from '../components/LayoutFields'
 import { Preview } from '../components/Preview'
 import { PrintActions, jobSummary } from '../components/PrintActions'
+import { Sharing } from '../components/Sharing'
 import { Notice, button, card, dangerButton, field, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type ListDetail, api } from '../lib/api'
 import { type Entry, MAX_ENTRIES, type Op, cleanLines, newEntryId, printableLabels } from '../lib/entries'
@@ -113,6 +114,8 @@ export function ListEditor() {
 
         <Addresses list={list} canEdit={canEdit} onChange={change} />
 
+        {list.role === 'owner' && <Sharing list={list} />}
+
         <section aria-labelledby="layout-heading" className={card}>
           <h2 id="layout-heading" className="text-sm font-semibold">Layout</h2>
           {!canEdit && <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">The owner sets the sheet and font. You can still skip labels or add copies for your print.</p>}
@@ -178,6 +181,18 @@ function Title({ list, canEdit, onRename }: { list: ListDetail, canEdit: boolean
     }
   }
 
+  async function leave(membershipId: string) {
+    if (!window.confirm(`Leave “${list.name}”? You will need the owner to share it again.`)) {
+      return
+    }
+    try {
+      await api.unshare(list.id, membershipId)
+      await navigate('/lists')
+    } catch (cause) {
+      setProblem(cause instanceof ApiError ? cause.message : 'Could not leave the list.')
+    }
+  }
+
   async function remove() {
     if (!window.confirm(`Delete “${list.name}”? Everyone it is shared with loses it too. This cannot be undone.`)) {
       return
@@ -235,6 +250,7 @@ function Title({ list, canEdit, onRename }: { list: ListDetail, canEdit: boolean
           <FileDown className="size-4" aria-hidden />Download CSV
         </button>
         {list.role === 'owner' && <button type="button" className={dangerButton} onClick={() => void remove()}><Trash2 className="size-4" aria-hidden />Delete list</button>}
+        {list.role !== 'owner' && list.membershipId && <button type="button" className={dangerButton} onClick={() => void leave(list.membershipId!)}><LogOut className="size-4" aria-hidden />Leave list</button>}
       </div>
       {problem && <Notice tone="error">{problem}</Notice>}
     </div>

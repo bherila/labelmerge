@@ -3,6 +3,7 @@ import { type Env, providerConfig, sessionSecret } from './env'
 import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
 import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity } from './provider'
 import { SESSION_COOKIE, newSession, sessionCookie } from './session'
+import { claimShares } from './members'
 import { rememberPerson } from './store'
 
 const FLOW_COOKIE = '__Host-labelmerge_signin'
@@ -82,6 +83,8 @@ export async function callback(request: Request, env: Env): Promise<Response> {
     // Best effort: a sign-in should not fail because a display name could not be stored.
     await rememberPerson(env.DB, { subject: identity.sub, name: identity.name, email: identity.email, emailVerified: identity.emailVerified })
       .catch((cause: unknown) => console.error('could not record person', cause instanceof Error ? cause.message : 'unknown'))
+    await claimShares(env.DB, identity.sub, identity.email, identity.emailVerified)
+      .catch((cause: unknown) => console.error('could not claim shares', cause instanceof Error ? cause.message : 'unknown'))
 
     return redirect(flow.ret, [clear, await sessionCookie(env, newSession(identity))])
   } catch (cause) {

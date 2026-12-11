@@ -47,17 +47,17 @@ function serialize(document: ListDocument): { settings: string, entries: string 
 }
 
 /** The list and the caller's role in it, or null when it does not exist or is not theirs to see. */
-export async function access(db: D1Database, id: string, subject: string): Promise<{ row: ListRow, role: Role } | null> {
+export async function access(db: D1Database, id: string, subject: string): Promise<{ row: ListRow, role: Role, memberId: string | null } | null> {
   const row = await db
-    .prepare('SELECT l.*, m.role AS member_role FROM lists l LEFT JOIN list_members m ON m.list_id = l.id AND m.subject = ?2 WHERE l.id = ?1')
+    .prepare('SELECT l.*, m.role AS member_role, m.id AS member_id FROM lists l LEFT JOIN list_members m ON m.list_id = l.id AND m.subject = ?2 WHERE l.id = ?1')
     .bind(id, subject)
-    .first<ListRow & { member_role: 'editor' | 'viewer' | null }>()
+    .first<ListRow & { member_role: 'editor' | 'viewer' | null, member_id: string | null }>()
   if (!row) {
     return null
   }
   const role: Role | null = row.owner_subject === subject ? 'owner' : row.member_role
 
-  return role ? { row, role } : null
+  return role ? { row, role, memberId: row.owner_subject === subject ? null : row.member_id } : null
 }
 
 export interface ListSummary {
@@ -67,13 +67,15 @@ export interface ListSummary {
   ownerName: string | null
   entryCount: number
   memberCount: number
+  /** The caller's own membership, for leaving a list shared with them. */
+  membershipId: string | null
   version: number
   updatedAt: string
 }
 
 export async function index(db: D1Database, subject: string): Promise<ListSummary[]> {
   const { results } = await db
-    .prepare(`SELECT l.id, l.name, l.entry_count, l.version, l.updated_at, p.name AS owner_name,
+    .prepare(`SELECT l.id, l.name, l.entry_count, l.version, l.updated_at, p.name AS owner_name, m.id AS membership_id,
         CASE WHEN l.owner_subject = ?1 THEN 'owner' ELSE m.role END AS role,
         (SELECT COUNT(*) FROM list_members x WHERE x.list_id = l.id) AS member_count
       FROM lists l
@@ -82,7 +84,7 @@ export async function index(db: D1Database, subject: string): Promise<ListSummar
       WHERE l.owner_subject = ?1 OR m.subject = ?1
       ORDER BY l.updated_at DESC`)
     .bind(subject)
-    .all<{ id: string, name: string, entry_count: number, version: number, updated_at: string, owner_name: string | null, role: Role, member_count: number }>()
+    .all<{ id: string, name: string, entry_count: number, version: number, updated_at: string, owner_name: string | null, membership_id: string | null, role: Role, member_count: number }>()
 
   return results.map((row) => ({
     id: row.id,
@@ -91,6 +93,7 @@ export async function index(db: D1Database, subject: string): Promise<ListSummar
     ownerName: row.owner_name,
     entryCount: row.entry_count,
     memberCount: row.member_count,
+    membershipId: row.role === 'owner' ? null : row.membership_id,
     version: row.version,
     updatedAt: row.updated_at,
   }))
@@ -236,7 +239,6 @@ export async function forgetPerson(db: D1Database, subject: string): Promise<voi
   await db.batch([
     db.prepare('DELETE FROM lists WHERE owner_subject = ?').bind(subject),
     db.prepare('DELETE FROM list_members WHERE subject = ?').bind(subject),
-    db.prepare('DELETE FROM share_emails WHERE sender_subject = ?').bind(subject),
     db.prepare('DELETE FROM people WHERE subject = ?').bind(subject),
   ])
 }
