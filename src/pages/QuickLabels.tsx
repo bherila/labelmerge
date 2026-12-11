@@ -12,6 +12,7 @@ import { cleanLines } from '../lib/entries'
 import { DEFAULT_SETTINGS, type LabelSettings, buildJob, normalizeSettings } from '../lib/layout'
 import { signInHref, useMe } from '../lib/me'
 import { parseLabels } from '../lib/parser'
+import { readQuickLinkHash } from '../lib/quickLink'
 
 const DRAFT_KEY = 'labelmerge.draft.v1'
 
@@ -29,10 +30,21 @@ function loadDraft(): Draft {
   }
 }
 
+/** Addresses from a quick-label link (`#labels=…`), which replace the draft once. */
+function fromLink(): Draft | null {
+  const quick = readQuickLinkHash(window.location.hash)
+
+  return quick && {
+    addresses: quick.labels.map((lines) => lines.join('\n')).join('\n\n'),
+    settings: normalizeSettings({ ...DEFAULT_SETTINGS, ...quick.settings, parserMode: 'blocks' }),
+  }
+}
+
 /** Paste addresses, print them. Nothing leaves the browser unless the list is saved. */
 export function QuickLabels() {
   const { me } = useMe()
-  const [draft, setDraft] = useState(loadDraft)
+  const [linked] = useState(fromLink)
+  const [draft, setDraft] = useState(() => linked ?? loadDraft())
   const [dragging, setDragging] = useState(false)
   const { addresses, settings } = draft
   const job = useMemo(() => buildJob(addresses, settings), [addresses, settings])
@@ -41,6 +53,13 @@ export function QuickLabels() {
   useEffect(() => {
     writeStored(DRAFT_KEY, draft)
   }, [draft])
+
+  useEffect(() => {
+    if (linked) {
+      // The addresses are in the draft now; keep them out of the address bar and history.
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+    }
+  }, [linked])
 
   const update = (patch: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...patch }))
   const setSettings = (patch: Partial<LabelSettings>) => setDraft((previous) => ({ ...previous, settings: normalizeSettings({ ...previous.settings, ...patch }) }))
@@ -107,7 +126,7 @@ export function QuickLabels() {
           <LayoutFields settings={settings} onSaved={setSettings} onPerPrint={setSettings} onParserMode={(parserMode) => setSettings({ parserMode })} />
         </section>
 
-        <PrintActions job={job} />
+        <PrintActions job={job} ready={linked !== null} />
       </div>
 
       <section aria-label="Preview" className="lg:sticky lg:top-6 lg:self-start">

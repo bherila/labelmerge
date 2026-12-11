@@ -11,7 +11,10 @@ const SECURITY_HEADERS: Record<string, string> = {
 export function withSecurityHeaders(response: Response): Response {
   const result = new Response(response.body, response)
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    result.headers.set(name, value)
+    // A page with its own policy (the OAuth consent page) keeps it.
+    if (name !== 'Content-Security-Policy' || !result.headers.has(name)) {
+      result.headers.set(name, value)
+    }
   }
   if (!result.headers.has('Cache-Control')) {
     result.headers.set('Cache-Control', 'private, no-store')

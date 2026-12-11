@@ -1,12 +1,18 @@
 import { Download, FileText, Printer } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { downloadPdf, openPdf } from '../lib/browser'
 import type { Job } from '../lib/layout'
 import { sheetFor } from '../lib/sheets'
 import { button, primaryButton } from './ui'
 
-export function PrintActions({ job, name = 'labels' }: { job: Job, name?: string }) {
+/**
+ * `ready` is for a page opened from a print link (an assistant's, say): a browser opens a PDF only
+ * from a click, so instead of opening it the page points at the button that does, once.
+ */
+export function PrintActions({ job, name = 'labels', ready = false }: { job: Job, name?: string, ready?: boolean }) {
+  const openButton = useRef<HTMLButtonElement>(null)
+  const pointed = useRef(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
@@ -43,10 +49,23 @@ export function PrintActions({ job, name = 'labels' }: { job: Job, name?: string
   const canPrint = job.error === null && job.labelCount > 0 && !busy
   const filename = `${base}-avery-${sheet}.pdf`
 
+  useEffect(() => {
+    if (ready && canPrint && !pointed.current) {
+      pointed.current = true
+      openButton.current?.scrollIntoView({ block: 'center' })
+      openButton.current?.focus({ preventScroll: true })
+    }
+  }, [ready, canPrint])
+
   return (
-    <div className="flex flex-col gap-2">
+    <div className={`flex flex-col gap-2 ${ready ? 'rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40' : ''}`}>
+      {ready && (
+        <p className="text-sm font-medium text-blue-900 dark:text-blue-200">
+          {canPrint || busy ? `Ready to print: ${jobSummary(job)} on Avery ${sheet}. Open the PDF, then print it.` : jobSummary(job)}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={primaryButton} disabled={!canPrint} onClick={() => void run(() => openPdf(makePdf, filename))}>
+        <button ref={openButton} type="button" className={primaryButton} disabled={!canPrint} onClick={() => void run(() => openPdf(makePdf, filename))}>
           <FileText className="size-4" aria-hidden />
           Open PDF
         </button>

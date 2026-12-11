@@ -242,3 +242,8 @@ export async function forgetPerson(db: D1Database, subject: string): Promise<voi
     db.prepare('DELETE FROM people WHERE subject = ?').bind(subject),
   ])
 }
+
+/** Whether the person has a record here: written at every sign-in, removed when the provider deletes them. */
+export async function personExists(db: D1Database, subject: string): Promise<boolean> {
+  return await db.prepare('SELECT 1 FROM people WHERE subject = ?').bind(subject).first() !== null
+}
