@@ -146,7 +146,6 @@ describe('sign-in', () => {
 
   it.each([
     ['a different state', (state: string) => `code=good&state=${state}x&iss=${encodeURIComponent(ISSUER)}`],
-    ['no issuer', (state: string) => `code=good&state=${state}`],
     ['another issuer', (state: string) => `code=good&state=${state}&iss=${encodeURIComponent('https://evil.example.test')}`],
     ['a code the provider refuses', (state: string) => `code=bad&state=${state}&iss=${encodeURIComponent(ISSUER)}`],
   ])('refuses a callback with %s, spending no code unless it is the last check', async (_name, query) => {
@@ -157,6 +156,15 @@ describe('sign-in', () => {
     expect(response.headers.get('Location')).toBe('/?signin=failed')
     expect(cookiesFrom(response)['__Host-labelmerge_session']).toBeUndefined()
     expect(cookiesFrom(response)['__Host-labelmerge_signin']).toBe('')
+  })
+
+  it('accepts a callback without iss, as the provider sends none', async () => {
+    const start = await call('/auth/login?return=/lists')
+    const flow = cookiesFrom(start)['__Host-labelmerge_signin']
+    const state = new URL(start.headers.get('Location')!).searchParams.get('state')!
+    const response = await call(`/auth/callback?code=good&state=${state}`, { cookie: `__Host-labelmerge_signin=${flow}` })
+    expect(response.headers.get('Location')).toBe('/lists')
+    expect(cookiesFrom(response)['__Host-labelmerge_session']).toBeTruthy()
   })
 
   it('refuses a callback without the browser\'s sign-in cookie', async () => {

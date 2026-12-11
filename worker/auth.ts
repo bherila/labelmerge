@@ -47,7 +47,7 @@ export async function login(request: Request, env: Env): Promise<Response> {
 
 /**
  * GET /auth/callback. Every check runs before the code is spent: a sign-in cookie this browser
- * was given, not expired, the same `state`, and the provider naming itself in `iss` (RFC 9207).
+ * was given, not expired, the same `state`, and no `iss` naming another server (RFC 9207).
  * The cookie is cleared whatever happens, so a response can be used once.
  */
 export async function callback(request: Request, env: Env): Promise<Response> {
@@ -66,7 +66,11 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   if (!safeEqual(params.get('state') ?? '', flow.state)) {
     return backWith('failed', [clear])
   }
-  if (params.get('iss') !== config.issuer) {
+  // RFC 9207: an `iss` that is present must be this provider. The provider does not send one
+  // (it does not advertise support), so a missing `iss` is accepted; with a single provider
+  // there is no other server a response could be mixed up with.
+  const iss = params.get('iss')
+  if (iss !== null && iss !== config.issuer) {
     return backWith('failed', [clear])
   }
   if (params.has('error')) {
