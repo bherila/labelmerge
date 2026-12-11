@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router'
 
 import { signInHref, useMe } from '../lib/me'
+import { Bone } from './Skeleton'
 import { Notice } from './ui'
 
 const SIGN_IN_MESSAGES: Record<string, string> = {
@@ -58,7 +59,10 @@ export function Shell() {
 
 function Account() {
   const { me } = useMe()
-  if (!me || !me.signInAvailable) {
+  if (!me) {
+    return <Bone className="h-8 w-40" />
+  }
+  if (!me.signInAvailable) {
     return null
   }
   const outline = 'inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800'

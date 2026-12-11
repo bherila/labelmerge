@@ -2,6 +2,7 @@ import { Copy, LogOut, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
+import { ListRowsSkeleton } from '../components/Skeleton'
 import { Notice, card, field, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type ListSummary, api } from '../lib/api'
 
@@ -127,7 +128,7 @@ export function Lists() {
         </button>
       </div>
       {problem && <Notice tone="error">{problem}</Notice>}
-      {lists === null && !problem && <p className="text-sm text-slate-600 dark:text-slate-400">Loading…</p>}
+      {lists === null && !problem && <ListRowsSkeleton />}
       {lists !== null && (
         <>
           <section className={card} aria-labelledby="mine">

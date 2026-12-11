@@ -4,6 +4,7 @@ import { Navigate, createBrowserRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 
 import { Shell } from './components/Shell'
+import { EditorSkeleton, ListsPageSkeleton } from './components/Skeleton'
 import { MeProvider, signInHref, useMe } from './lib/me'
 import { ListEditor } from './pages/ListEditor'
 import { Lists } from './pages/Lists'
@@ -11,14 +12,14 @@ import { QuickLabels } from './pages/QuickLabels'
 import './styles.css'
 
 /** List pages need an account; send people to sign in and back here afterwards. */
-function SignedIn({ children }: { children: React.ReactNode }) {
+function SignedIn({ children, fallback }: { children: React.ReactNode, fallback: React.ReactNode }) {
   const { me, problem } = useMe()
   if (problem) {
     // The provider is down: sending people to sign in would only loop back here.
     return <main className="mx-auto max-w-3xl px-4 py-6 text-sm sm:px-6">Lists are unavailable until the sign-in service is back.</main>
   }
   if (!me) {
-    return <main className="mx-auto max-w-3xl px-4 py-6 text-sm text-slate-600 sm:px-6">Loading…</main>
+    return fallback
   }
   if (!me.user) {
     if (me.signInAvailable) {
@@ -37,8 +38,8 @@ const router = createBrowserRouter([
     element: <Shell />,
     children: [
       { index: true, element: <QuickLabels /> },
-      { path: 'lists', element: <SignedIn><Lists /></SignedIn> },
-      { path: 'lists/:id', element: <SignedIn><ListEditor /></SignedIn> },
+      { path: 'lists', element: <SignedIn fallback={<ListsPageSkeleton />}><Lists /></SignedIn> },
+      { path: 'lists/:id', element: <SignedIn fallback={<EditorSkeleton />}><ListEditor /></SignedIn> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

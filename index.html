@@ -8,8 +8,19 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>labelmerge — address labels for Avery sheets</title>
   </head>
-  <body>
-    <div id="root"></div>
+  <body class="bg-slate-50 dark:bg-slate-950">
+    <!-- Shown until the app starts (React replaces it): the header, so the first paint is not blank. -->
+    <div id="root"><div class="min-h-screen text-slate-900 dark:text-slate-100">
+      <header class="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div>
+            <a href="/" class="text-lg font-semibold">labelmerge</a>
+            <p class="text-sm text-slate-600 dark:text-slate-400">Address labels for Avery sheets, made in your browser.</p>
+          </div>
+          <span class="bone h-8 w-40"></span>
+        </div>
+      </header>
+    </div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
