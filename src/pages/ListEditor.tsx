@@ -6,6 +6,7 @@ import { LayoutFields } from '../components/LayoutFields'
 import { Preview } from '../components/Preview'
 import { PrintActions, jobSummary } from '../components/PrintActions'
 import { Sharing } from '../components/Sharing'
+import { EditorSkeleton } from '../components/Skeleton'
 import { Notice, button, card, dangerButton, field, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type ListDetail, api } from '../lib/api'
 import { toCsv } from '../lib/csv'
@@ -114,7 +115,7 @@ function Editor({ id }: { id: string }) {
     return <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6"><Notice tone="error">{loadError}</Notice><BackLink /></main>
   }
   if (!list) {
-    return <main className="mx-auto max-w-3xl px-4 py-6 text-sm text-slate-600 sm:px-6">Loading…</main>
+    return <EditorSkeleton />
   }
 
   const canEdit = list.role !== 'viewer'
