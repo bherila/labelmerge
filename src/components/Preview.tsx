@@ -32,7 +32,7 @@ export function Preview({ job }: { job: Job }) {
   const shown = pages.slice(0, MAX_PREVIEW_PAGES)
 
   return (
-    <div ref={ref} className="w-full">
+    <div ref={ref} className="w-full overflow-hidden">
       {pages.length === 0 && (
         <EmptyPage scale={scale} job={job} />
       )}

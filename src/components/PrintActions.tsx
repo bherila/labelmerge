@@ -1,0 +1,74 @@
+import { Download, FileText, Printer } from 'lucide-react'
+import { useState } from 'react'
+
+import { downloadPdf, openPdf } from '../lib/browser'
+import type { Job } from '../lib/layout'
+import { sheetFor } from '../lib/sheets'
+import { button, primaryButton } from './ui'
+
+export function PrintActions({ job, name = 'labels' }: { job: Job, name?: string }) {
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
+  const sheet = job.settings.sheet
+  const base = name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 60) || 'labels'
+
+  async function makePdf(): Promise<Uint8Array> {
+    const { labelsPdf } = await import('../lib/pdf')
+    const result = await labelsPdf(job)
+    const count = result.replacedLabels.length
+    setWarning(count === 0 ? null
+      : `Some characters can't be printed with the label font and were replaced with "?" (label${count === 1 ? '' : 's'} ${result.replacedLabels.slice(0, 10).join(', ')}${count > 10 ? '…' : ''}).`)
+
+    return result.bytes
+  }
+
+  async function makeCalibration(): Promise<Uint8Array> {
+    const { calibrationPdf } = await import('../lib/pdf')
+    return calibrationPdf(sheet, sheetFor(sheet))
+  }
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true)
+    setProblem(null)
+    try {
+      await action()
+    } catch (cause) {
+      setProblem(cause instanceof Error ? `Could not make the PDF: ${cause.message}` : 'Could not make the PDF.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canPrint = job.error === null && job.labelCount > 0 && !busy
+  const filename = `${base}-avery-${sheet}.pdf`
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={primaryButton} disabled={!canPrint} onClick={() => void run(() => openPdf(makePdf, filename))}>
+          <FileText className="size-4" aria-hidden />
+          Open PDF
+        </button>
+        <button type="button" className={button} disabled={!canPrint} onClick={() => void run(() => downloadPdf(makePdf, filename))}>
+          <Download className="size-4" aria-hidden />
+          Download PDF
+        </button>
+        <button type="button" className={button} disabled={busy} onClick={() => void run(() => openPdf(makeCalibration, `calibration-avery-${sheet}.pdf`))}>
+          <Printer className="size-4" aria-hidden />
+          Calibration sheet
+        </button>
+      </div>
+      {(problem || warning) && (
+        <p role="alert" className={`text-sm ${problem ? 'text-red-700 dark:text-red-400' : 'text-amber-800 dark:text-amber-300'}`}>{problem ?? warning}</p>
+      )}
+      <p className="text-xs text-slate-600 dark:text-slate-400">
+        Print at 100% (“Actual size”), not “Fit to page”. Print the calibration sheet on plain paper first and hold it against a label sheet to check the alignment.
+      </p>
+    </div>
+  )
+}
+
+export function jobSummary(job: Job): string {
+  return job.error ?? `${job.labelCount.toLocaleString('en-US')} ${job.labelCount === 1 ? 'label' : 'labels'} · ${job.pageCount} ${job.pageCount === 1 ? 'page' : 'pages'}`
+}
