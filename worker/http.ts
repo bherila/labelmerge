@@ -1,0 +1,115 @@
+/** Mirrors public/_headers, which covers the static assets the Worker never sees. */
+const SECURITY_HEADERS: Record<string, string> = {
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+}
+
+export function withSecurityHeaders(response: Response): Response {
+  const result = new Response(response.body, response)
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+    result.headers.set(name, value)
+  }
+  if (!result.headers.has('Cache-Control')) {
+    result.headers.set('Cache-Control', 'private, no-store')
+  }
+
+  return result
+}
+
+export function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
+  const response = Response.json(body, { status, headers })
+  response.headers.set('Cache-Control', 'private, no-store')
+
+  return response
+}
+
+export function error(status: number, code: string, message: string, headers: HeadersInit = {}): Response {
+  return json({ error: code, message }, status, headers)
+}
+
+export function redirect(location: string, cookies: string[] = []): Response {
+  const headers = new Headers({ Location: location, 'Cache-Control': 'private, no-store' })
+  for (const cookie of cookies) {
+    headers.append('Set-Cookie', cookie)
+  }
+
+  return new Response(null, { status: 303, headers })
+}
+
+export function readCookie(request: Request, name: string): string | undefined {
+  const header = request.headers.get('Cookie')
+  if (!header) {
+    return undefined
+  }
+  for (const part of header.split(';')) {
+    const index = part.indexOf('=')
+    if (index !== -1 && part.slice(0, index).trim() === name) {
+      return part.slice(index + 1).trim()
+    }
+  }
+
+  return undefined
+}
+
+/** `__Host-` cookies: Secure, Path=/, no Domain, so no sibling subdomain can set or read them. */
+export function cookie(name: string, value: string, maxAgeSeconds: number): string {
+  return `${name}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; Secure; SameSite=Lax`
+}
+
+export function clearCookie(name: string): string {
+  return cookie(name, '', 0)
+}
+
+/**
+ * A state-changing request must come from this site's own pages. Browsers send `Origin` on every
+ * non-GET fetch and form post; `Sec-Fetch-Site` covers the rest. Together with SameSite=Lax
+ * cookies this refuses cross-site requests.
+ */
+export function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get('Origin')
+  if (origin !== null) {
+    return origin === new URL(request.url).origin
+  }
+
+  return request.headers.get('Sec-Fetch-Site') === 'same-origin'
+}
+
+/** A same-site path to return to after sign-in; anything else becomes `/`. */
+export function safeReturnPath(value: string | null | undefined): string {
+  if (!value || !value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\') || /[\u0000-\u001f]/.test(value)) {
+    return '/'
+  }
+
+  return value.length > 512 ? '/' : value
+}
+
+export const MAX_BODY_BYTES = 512 * 1024
+
+export async function readJson(request: Request): Promise<unknown> {
+  if (!(request.headers.get('Content-Type') ?? '').toLowerCase().startsWith('application/json')) {
+    throw new BadRequest('unsupported_media_type', 'Send JSON.', 415)
+  }
+  const declared = Number(request.headers.get('Content-Length') ?? '0')
+  if (declared > MAX_BODY_BYTES) {
+    throw new BadRequest('too_large', 'The request is too large.', 413)
+  }
+  const text = await request.text()
+  if (text.length > MAX_BODY_BYTES) {
+    throw new BadRequest('too_large', 'The request is too large.', 413)
+  }
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new BadRequest('invalid_json', 'The request is not valid JSON.')
+  }
+}
+
+export class BadRequest extends Error {
+  constructor(readonly code: string, message: string, readonly status = 422) {
+    super(message)
+  }
+}

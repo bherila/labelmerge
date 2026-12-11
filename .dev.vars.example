@@ -1,0 +1,6 @@
+# Copy to .dev.vars for `pnpm dev`. Without the OAUTH_* values the tool works and sign-in is hidden.
+APP_URL=http://localhost:5173
+SESSION_SECRET=replace-with-at-least-32-random-characters
+# OAUTH_ISSUER=https://identity.example.test
+# OAUTH_CLIENT_ID=
+# OAUTH_CLIENT_SECRET=

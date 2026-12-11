@@ -1,0 +1,100 @@
+import { randomToken, safeEqual, seal, sha256base64url, unseal } from './crypto'
+import { type Env, providerConfig, sessionSecret } from './env'
+import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
+import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity } from './provider'
+import { SESSION_COOKIE, newSession, sessionCookie } from './session'
+
+const FLOW_COOKIE = '__Host-labelmerge_signin'
+const FLOW_PURPOSE = 'signin.v1'
+const FLOW_LIFETIME_SECONDS = 10 * 60
+
+interface Flow {
+  state: string
+  verifier: string
+  ret: string
+  iat: number
+}
+
+function isFlow(value: unknown): value is Flow {
+  const f = value as Partial<Flow> | null
+  return typeof f === 'object' && f !== null && typeof f.state === 'string' && typeof f.verifier === 'string' && typeof f.ret === 'string' && typeof f.iat === 'number'
+}
+
+function backWith(problem: string, cookies: string[] = []): Response {
+  return redirect(`/?signin=${encodeURIComponent(problem)}`, cookies)
+}
+
+/** GET /auth/login: start an authorization-code flow with PKCE (S256). */
+export async function login(request: Request, env: Env): Promise<Response> {
+  const config = providerConfig(env)
+  const secret = sessionSecret(env)
+  if (!config || !secret) {
+    return error(503, 'sign_in_unavailable', 'Sign-in is not configured on this site.')
+  }
+
+  const flow: Flow = {
+    state: randomToken(),
+    verifier: randomToken(48),
+    ret: safeReturnPath(new URL(request.url).searchParams.get('return')),
+    iat: Math.floor(Date.now() / 1000),
+  }
+  const target = authorizeUrl(config, flow.state, await sha256base64url(flow.verifier))
+
+  return redirect(target, [cookie(FLOW_COOKIE, await seal(secret, FLOW_PURPOSE, flow), FLOW_LIFETIME_SECONDS)])
+}
+
+/**
+ * GET /auth/callback. Every check runs before the code is spent: a sign-in cookie this browser
+ * was given, not expired, the same `state`, and the provider naming itself in `iss` (RFC 9207).
+ * The cookie is cleared whatever happens, so a response can be used once.
+ */
+export async function callback(request: Request, env: Env): Promise<Response> {
+  const config = providerConfig(env)
+  const secret = sessionSecret(env)
+  if (!config || !secret) {
+    return error(503, 'sign_in_unavailable', 'Sign-in is not configured on this site.')
+  }
+
+  const clear = clearCookie(FLOW_COOKIE)
+  const params = new URL(request.url).searchParams
+  const flow = await unseal(secret, FLOW_PURPOSE, readCookie(request, FLOW_COOKIE))
+  if (!isFlow(flow) || Math.floor(Date.now() / 1000) - flow.iat > FLOW_LIFETIME_SECONDS) {
+    return backWith('expired', [clear])
+  }
+  if (!safeEqual(params.get('state') ?? '', flow.state)) {
+    return backWith('failed', [clear])
+  }
+  if (params.get('iss') !== config.issuer) {
+    return backWith('failed', [clear])
+  }
+  if (params.has('error')) {
+    return backWith(params.get('error') === 'access_denied' ? 'denied' : 'failed', [clear])
+  }
+  const code = params.get('code')
+  if (!code) {
+    return backWith('failed', [clear])
+  }
+
+  try {
+    const token = await exchangeCode(config, code, flow.verifier)
+    const identity = await fetchIdentity(config, token)
+
+    return redirect(flow.ret, [clear, await sessionCookie(env, newSession(identity))])
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) {
+      throw cause
+    }
+    console.warn('sign-in failed', cause.message)
+
+    return backWith('failed', [clear])
+  }
+}
+
+/** POST /auth/logout. Ends this site's session only; the provider session is the provider's. */
+export function logout(request: Request): Response {
+  if (!isSameOrigin(request)) {
+    return error(403, 'cross_origin', 'Cross-site request refused.')
+  }
+
+  return redirect('/', [clearCookie(SESSION_COOKIE)])
+}

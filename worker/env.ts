@@ -1,0 +1,48 @@
+/**
+ * Bindings and vars come from `wrangler types` (worker/worker-configuration.d.ts); the secrets
+ * below are set with `wrangler secret put` and are optional so a fork without them still serves
+ * the tool, just without sign-in.
+ */
+export type Env = Omit<Cloudflare.Env, 'APP_URL'> & {
+  APP_URL: string
+  /** The identity provider's exact issuer (its origin). A secret, so the repository names no provider. */
+  OAUTH_ISSUER?: string
+  OAUTH_CLIENT_ID?: string
+  OAUTH_CLIENT_SECRET?: string
+  /** At least 32 random characters. Signs the session and sign-in cookies. */
+  SESSION_SECRET?: string
+}
+
+export interface ProviderConfig {
+  issuer: string
+  clientId: string
+  clientSecret: string
+  redirectUri: string
+}
+
+/** Sign-in is offered only when every setting it needs is present and well formed. */
+export function providerConfig(env: Env): ProviderConfig | null {
+  const { OAUTH_ISSUER: issuer, OAUTH_CLIENT_ID: clientId, OAUTH_CLIENT_SECRET: clientSecret } = env
+  if (!issuer || !clientId || !clientSecret || !sessionSecret(env)) {
+    return null
+  }
+
+  let parsed: URL
+  try {
+    parsed = new URL(issuer)
+  } catch {
+    return null
+  }
+  // A standalone issuer is a bare HTTPS origin; refuse anything else rather than guess.
+  if (parsed.protocol !== 'https:' || parsed.origin !== issuer.replace(/\/$/, '')) {
+    return null
+  }
+
+  return { issuer: parsed.origin, clientId, clientSecret, redirectUri: new URL('/auth/callback', env.APP_URL).toString() }
+}
+
+export function sessionSecret(env: Env): string | null {
+  const secret = env.SESSION_SECRET ?? ''
+
+  return secret.length >= 32 ? secret : null
+}

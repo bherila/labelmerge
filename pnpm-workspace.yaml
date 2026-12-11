@@ -1,0 +1,4 @@
+# Dependencies whose install scripts may run. Everything else is blocked (pnpm default).
+allowBuilds:
+  esbuild: true
+  workerd: true

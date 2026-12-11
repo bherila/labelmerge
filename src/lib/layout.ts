@@ -1,0 +1,183 @@
+import { type Label, type ParserMode, isParserMode, parseLabels } from './parser'
+import { DEFAULT_SHEET, type SheetSpec, isSheetNumber, labelsPerPage, sheetFor } from './sheets'
+
+export const MAX_LABELS = 3000
+export const MAX_LINES_PER_LABEL = 12
+export const MAX_INPUT_CHARACTERS = 200_000
+export const MIN_FONT_SIZE = 7
+export const MAX_FONT_SIZE = 14
+/** Lines that still overflow at the minimum size are shrunk down to this, never below. */
+export const FLOOR_FONT_SIZE = 4
+export const LABEL_PADDING_INCHES = 0.08
+export const LINE_HEIGHT_FACTOR = 1.35
+
+export type VerticalAlign = 'top' | 'center'
+
+export interface LabelSettings {
+  sheet: string
+  parserMode: ParserMode
+  fontSize: number
+  verticalAlign: VerticalAlign
+  boldFirstLine: boolean
+  /** Labels to leave empty at the start of the first sheet (a partly used sheet). */
+  skip: number
+  /** How many times the first label is printed; the other labels print once. */
+  copies: number
+}
+
+export const DEFAULT_SETTINGS: LabelSettings = {
+  sheet: DEFAULT_SHEET,
+  parserMode: 'auto',
+  fontSize: 11,
+  verticalAlign: 'top',
+  boldFirstLine: false,
+  skip: 0,
+  copies: 1,
+}
+
+function clampInteger(value: unknown, min: number, max: number, fallback: number): number {
+  const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
+
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, Math.trunc(number))) : fallback
+}
+
+/** Coerce anything (stored JSON, form state) into valid settings, falling back per field. */
+export function normalizeSettings(value: unknown): LabelSettings {
+  const input = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
+  const sheet = isSheetNumber(input.sheet) ? input.sheet : DEFAULT_SETTINGS.sheet
+  const fontSize = typeof input.fontSize === 'number' && Number.isFinite(input.fontSize)
+    ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(input.fontSize * 2) / 2))
+    : DEFAULT_SETTINGS.fontSize
+
+  return {
+    sheet,
+    parserMode: isParserMode(input.parserMode) ? input.parserMode : DEFAULT_SETTINGS.parserMode,
+    fontSize,
+    verticalAlign: input.verticalAlign === 'center' ? 'center' : 'top',
+    boldFirstLine: input.boldFirstLine === true,
+    skip: clampInteger(input.skip, 0, labelsPerPage(sheetFor(sheet)) - 1, 0),
+    copies: clampInteger(input.copies, 1, MAX_LABELS, 1),
+  }
+}
+
+export interface Job {
+  spec: SheetSpec
+  settings: LabelSettings
+  /** Every label slot from the first one on the first sheet; `null` is a skipped slot. */
+  slots: (Label | null)[]
+  labelCount: number
+  pageCount: number
+  error: string | null
+}
+
+export function buildJob(addresses: string, settingsInput: LabelSettings): Job {
+  const settings = normalizeSettings(settingsInput)
+  const spec = sheetFor(settings.sheet)
+  const empty = (error: string | null): Job => ({ spec, settings, slots: [], labelCount: 0, pageCount: 0, error })
+
+  if (addresses.length > MAX_INPUT_CHARACTERS) {
+    return empty(`The address list is longer than ${MAX_INPUT_CHARACTERS.toLocaleString('en-US')} characters.`)
+  }
+
+  const parsed = parseLabels(addresses, settings.parserMode)
+  if (parsed.length === 0) {
+    return empty(null)
+  }
+
+  const tooLong = parsed.findIndex((label) => label.length > MAX_LINES_PER_LABEL)
+  if (tooLong !== -1) {
+    return empty(`Label ${tooLong + 1} has ${parsed[tooLong]?.length ?? 0} lines; a label can have at most ${MAX_LINES_PER_LABEL}.`)
+  }
+
+  const labelCount = parsed.length + settings.copies - 1
+  if (labelCount > MAX_LABELS) {
+    return empty(`That makes ${labelCount.toLocaleString('en-US')} labels; the limit is ${MAX_LABELS.toLocaleString('en-US')}.`)
+  }
+
+  const [first, ...rest] = parsed as [Label, ...Label[]]
+  const labels = [...Array.from({ length: settings.copies }, () => first), ...rest]
+  const slots = [...Array.from<null>({ length: settings.skip }).fill(null), ...labels]
+
+  return { spec, settings, slots, labelCount, pageCount: Math.ceil(slots.length / labelsPerPage(spec)), error: null }
+}
+
+export function pagesOf(job: Job): (Label | null)[][] {
+  const perPage = labelsPerPage(job.spec)
+  const pages: (Label | null)[][] = []
+  for (let start = 0; start < job.slots.length; start += perPage) {
+    pages.push(job.slots.slice(start, start + perPage))
+  }
+
+  return pages
+}
+
+/** Width of `text` in points at `size` points. */
+export type Measure = (text: string, size: number, bold: boolean) => number
+
+export function lineHeightInches(fontSize: number): number {
+  return (fontSize / 72) * LINE_HEIGHT_FACTOR
+}
+
+export interface PlacedLine {
+  text: string
+  bold: boolean
+  size: number
+  /** Top of the line's box, in inches from the top of the page. */
+  top: number
+  /** Left edge of the text, in inches from the left of the page. */
+  left: number
+}
+
+export interface PlacedLabel {
+  left: number
+  top: number
+  width: number
+  height: number
+  /** Distance between baselines, shared by every line of the label. */
+  lineHeight: number
+  lines: PlacedLine[]
+}
+
+/**
+ * Position one label's lines. The label's font starts at the chosen size and steps down by half a
+ * point until every line fits the label's width and the lines fit its height, stopping at
+ * `MIN_FONT_SIZE`. A line still too wide at that size is shrunk on its own (down to
+ * `FLOOR_FONT_SIZE`) so it is never cut off.
+ */
+export function placeLabel(lines: Label, slot: number, job: Job, measure: Measure): PlacedLabel {
+  const { spec, settings } = job
+  const column = slot % spec.columns
+  const row = Math.floor(slot / spec.columns) % spec.rows
+  const left = spec.leftMargin + column * spec.hPitch
+  const top = spec.topMargin + row * spec.vPitch
+  const innerWidth = (spec.labelWidth - LABEL_PADDING_INCHES * 2) * 72
+  const innerHeight = spec.labelHeight - LABEL_PADDING_INCHES * 2
+  const bold = (index: number) => settings.boldFirstLine && index === 0
+
+  const fits = (size: number) => lines.length * lineHeightInches(size) <= innerHeight
+    && lines.every((line, index) => measure(line, size, bold(index)) <= innerWidth)
+
+  let size = Math.max(MIN_FONT_SIZE, settings.fontSize)
+  while (size > MIN_FONT_SIZE && !fits(size)) {
+    size -= 0.5
+  }
+
+  const lineHeight = lineHeightInches(size)
+  const blockHeight = lines.length * lineHeight
+  const startTop = top + LABEL_PADDING_INCHES
+    + (settings.verticalAlign === 'center' ? Math.max(0, (innerHeight - blockHeight) / 2) : 0)
+
+  return {
+    left,
+    top,
+    width: spec.labelWidth,
+    height: spec.labelHeight,
+    lineHeight,
+    lines: lines.map((text, index) => {
+      const width = measure(text, size, bold(index))
+      const lineSize = width > innerWidth ? Math.max(FLOOR_FONT_SIZE, (size * innerWidth) / width) : size
+
+      return { text, bold: bold(index), size: lineSize, top: startTop + index * lineHeight, left: left + LABEL_PADDING_INCHES }
+    }),
+  }
+}

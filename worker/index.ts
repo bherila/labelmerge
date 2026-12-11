@@ -1,0 +1,109 @@
+import { callback, login, logout } from './auth'
+import { type Env, providerConfig } from './env'
+import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
+import * as lists from './lists'
+import { authenticate } from './session'
+import { reconcileTombstones } from './tombstones'
+
+const LIST_PATH = /^\/api\/lists\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+
+function withCookie(response: Response, setCookie: string | null): Response {
+  if (setCookie === null) {
+    return response
+  }
+  const result = new Response(response.body, response)
+  result.headers.append('Set-Cookie', setCookie)
+
+  return result
+}
+
+async function api(request: Request, env: Env, path: string): Promise<Response> {
+  const config = providerConfig(env)
+  const method = request.method
+
+  if (path === '/api/me' && method === 'GET') {
+    const auth = await authenticate(request, env, config)
+    if (auth.kind === 'unavailable') {
+      return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
+    }
+    const user = auth.kind === 'user' ? { name: auth.session.name, email: auth.session.email } : null
+
+    return withCookie(json({ signInAvailable: config !== null, user }), auth.setCookie)
+  }
+
+  if (!path.startsWith('/api/lists')) {
+    return error(404, 'not_found', 'Not found.')
+  }
+
+  const write = method !== 'GET'
+  if (write && !isSameOrigin(request)) {
+    return error(403, 'cross_origin', 'Cross-site request refused.')
+  }
+  const auth = await authenticate(request, env, config, write)
+  if (auth.kind === 'unavailable') {
+    return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
+  }
+  if (auth.kind === 'anonymous') {
+    return withCookie(error(401, 'unauthenticated', 'Sign in to use saved lists.'), auth.setCookie)
+  }
+  const subject = auth.session.sub
+  const id = LIST_PATH.exec(path)?.[1]
+
+  let response: Response
+  if (path === '/api/lists' && method === 'GET') {
+    response = await lists.index(env.DB, subject)
+  } else if (path === '/api/lists' && method === 'POST') {
+    response = await lists.create(env.DB, subject, await readJson(request))
+  } else if (id && method === 'GET') {
+    response = await lists.show(env.DB, subject, id)
+  } else if (id && method === 'PUT') {
+    response = await lists.update(env.DB, subject, id, await readJson(request))
+  } else if (id && method === 'DELETE') {
+    response = await lists.destroy(env.DB, subject, id)
+  } else {
+    response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')
+  }
+
+  return withCookie(response, auth.setCookie)
+}
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const path = new URL(request.url).pathname
+
+  try {
+    if (path === '/auth/login' && request.method === 'GET') {
+      return await login(request, env)
+    }
+    if (path === '/auth/callback' && request.method === 'GET') {
+      return await callback(request, env)
+    }
+    if (path === '/auth/logout' && request.method === 'POST') {
+      return logout(request)
+    }
+    if (path.startsWith('/api/')) {
+      return await api(request, env, path)
+    }
+    if (path.startsWith('/auth/')) {
+      return error(404, 'not_found', 'Not found.')
+    }
+  } catch (cause) {
+    if (cause instanceof BadRequest) {
+      return error(cause.status, cause.code, cause.message)
+    }
+    console.error('request failed', cause instanceof Error ? cause.message : 'unknown')
+
+    return error(500, 'server_error', 'Something went wrong.')
+  }
+
+  return env.ASSETS.fetch(request)
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    return withSecurityHeaders(await route(request, env))
+  },
+
+  async scheduled(_controller, env, context): Promise<void> {
+    context.waitUntil(reconcileTombstones(env))
+  },
+} satisfies ExportedHandler<Env>

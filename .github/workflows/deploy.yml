@@ -1,0 +1,51 @@
+name: Deploy
+
+# Every push to main is checked, then deployed: D1 migrations first, then the Worker and its
+# assets. Turn deploys on with the repository variable DEPLOY_ENABLED=true once the
+# `production` environment holds CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: check
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    environment:
+      name: production
+      url: https://labelmerge.vxcv.com
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Apply D1 migrations
+        run: pnpm exec wrangler d1 migrations apply labelmerge --remote
+      - name: Deploy
+        run: pnpm exec wrangler deploy
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 5 --retry-delay 3 https://labelmerge.vxcv.com/ | grep -q '<div id="root">'
+          curl -fsS https://labelmerge.vxcv.com/api/me | grep -q '"signInAvailable":true'

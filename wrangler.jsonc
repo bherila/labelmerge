@@ -1,0 +1,29 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "labelmerge",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "labelmerge.vxcv.com", "custom_domain": true }],
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Only sign-in and the API run code; every other path is a static file, which the
+    // free plan serves without counting against the Worker request quota.
+    "run_worker_first": ["/api/*", "/auth/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "labelmerge",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Deletions at the identity provider are reconciled hourly.
+  "triggers": { "crons": ["17 * * * *"] },
+  "vars": { "APP_URL": "https://labelmerge.vxcv.com" },
+  // OAUTH_ISSUER, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and SESSION_SECRET are Worker secrets.
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}

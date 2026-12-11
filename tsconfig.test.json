@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "test",
+    "worker",
+    "src/lib/layout.ts",
+    "src/lib/parser.ts",
+    "src/lib/sheets.ts",
+    "src/lib/pdf.ts"
+  ]
+}
