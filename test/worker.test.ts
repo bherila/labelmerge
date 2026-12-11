@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { seal } from '../worker/crypto'
-import type { Env } from '../worker/env'
+import { type Env, providerConfig } from '../worker/env'
 import { safeReturnPath } from '../worker/http'
 import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
@@ -258,6 +258,16 @@ async function share(listId: string, subject: string, role: 'viewer' | 'editor')
 function patchList(cookie: string, id: string, ops: unknown[]): Promise<Response> {
   return call(`/api/lists/${id}`, { method: 'PATCH', cookie, body: JSON.stringify({ ops }) })
 }
+
+describe('provider settings', () => {
+  it('accepts a plain-HTTP provider only on loopback, and only while the app runs on loopback', () => {
+    const local = { ...env, APP_URL: 'http://localhost:5173', OAUTH_ISSUER: 'http://127.0.0.1:8788' }
+    expect(providerConfig(local)?.issuer).toBe('http://127.0.0.1:8788')
+    expect(providerConfig({ ...local, APP_URL: 'https://labels.example.test' })).toBeNull()
+    expect(providerConfig({ ...local, OAUTH_ISSUER: 'http://identity.example.test' })).toBeNull()
+    expect(providerConfig({ ...local, OAUTH_ISSUER: 'http://127.0.0.1:8788/path' })).toBeNull()
+  })
+})
 
 describe('saved lists', () => {
   it('creates a list with entry ids, revisions and the stored layout only', async () => {

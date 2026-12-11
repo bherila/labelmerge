@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// A stand-in identity provider for `pnpm dev`, so sign-in, lists and sharing can be tried on
+// this machine. It listens on 127.0.0.1 only, accepts any of a few made-up people, and keeps
+// nothing on disk. Never point a deployed Worker at it (the Worker refuses a plain-HTTP issuer
+// unless it also runs on loopback).
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+
+const PORT = Number(process.env.DEV_PROVIDER_PORT ?? 8788)
+const ISSUER = `http://127.0.0.1:${PORT}`
+const CLIENT_ID = 'labelmerge-dev'
+const CLIENT_SECRET = 'labelmerge-dev-secret'
+const PEOPLE = {
+  1: { name: 'Jane Doe', email: 'jane@example.test' },
+  2: { name: 'Sam Roe', email: 'sam@example.test' },
+  3: { name: 'Unverified Uma', email: 'uma@example.test', unverified: true },
+}
+const codes = new Map()
+const tokens = new Map()
+
+const send = (res, status, body, headers = {}) => {
+  res.writeHead(status, { 'Content-Type': typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json', ...headers })
+  res.end(typeof body === 'string' ? body : JSON.stringify(body))
+}
+const readBody = (req) => new Promise((resolve) => {
+  let data = ''
+  req.on('data', (chunk) => { data += chunk })
+  req.on('end', () => resolve(data))
+})
+const basicOk = (req) => req.headers.authorization === `Basic ${Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString('base64')}`
+const escape = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+const identity = (sub) => {
+  const person = PEOPLE[sub]
+  return { sub, name: person.name, email: person.email, ...(person.unverified ? {} : { email_verified: true }), credential_version: 1, recovery_epoch: 1, apps: [] }
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, ISSUER)
+  if (url.pathname === '/oauth/authorize' && req.method === 'GET') {
+    const params = url.searchParams
+    if (params.get('client_id') !== CLIENT_ID || params.get('code_challenge_method') !== 'S256') {
+      return send(res, 400, '<p>Unknown client or missing PKCE.</p>')
+    }
+    const hidden = [...params].map(([k, v]) => `<input type="hidden" name="${escape(k)}" value="${escape(v)}">`).join('')
+    const buttons = Object.entries(PEOPLE).map(([sub, p]) => `<button name="sub" value="${sub}">${escape(p.name)} &lt;${escape(p.email)}&gt;${p.unverified ? ' (email not verified)' : ''}</button>`).join('<br>')
+    return send(res, 200, `<!doctype html><title>Dev sign-in</title><body style="font:16px system-ui;margin:2rem"><h1>Dev identity provider</h1><p>Sign in as:</p><form method="post">${hidden}${buttons}<br><br><button name="deny" value="1">Cancel</button></form>`)
+  }
+  if (url.pathname === '/oauth/authorize' && req.method === 'POST') {
+    const form = new URLSearchParams(await readBody(req))
+    const back = new URL(form.get('redirect_uri'))
+    back.searchParams.set('state', form.get('state') ?? '')
+    back.searchParams.set('iss', ISSUER)
+    if (form.get('deny') || !PEOPLE[form.get('sub')]) {
+      back.searchParams.set('error', 'access_denied')
+    } else {
+      const code = randomBytes(16).toString('hex')
+      codes.set(code, { sub: form.get('sub'), challenge: form.get('code_challenge'), redirect: form.get('redirect_uri') })
+      back.searchParams.set('code', code)
+    }
+    return send(res, 303, '', { Location: back.toString() })
+  }
+  if (url.pathname === '/oauth/token' && req.method === 'POST') {
+    const form = new URLSearchParams(await readBody(req))
+    const grant = codes.get(form.get('code'))
+    codes.delete(form.get('code'))
+    const verifier = form.get('code_verifier') ?? ''
+    if (!basicOk(req) || !grant || grant.redirect !== form.get('redirect_uri') || createHash('sha256').update(verifier).digest('base64url') !== grant.challenge) {
+      return send(res, 400, { error: 'invalid_grant' })
+    }
+    const token = randomBytes(24).toString('hex')
+    tokens.set(token, grant.sub)
+    return send(res, 200, { access_token: token, token_type: 'Bearer', expires_in: 300 })
+  }
+  if (url.pathname === '/api/oauth/user') {
+    const sub = tokens.get((req.headers.authorization ?? '').replace(/^Bearer /, ''))
+    return sub ? send(res, 200, identity(sub)) : send(res, 401, { error: 'unauthenticated' })
+  }
+  if (url.pathname === '/api/reconciliation/identity-status' && req.method === 'POST') {
+    if (!basicOk(req)) return send(res, 401, { error: 'unauthenticated' })
+    const { subject } = JSON.parse(await readBody(req) || '{}')
+    return send(res, 200, { contract_version: 1, active: Boolean(PEOPLE[subject]), subject, credential_version: 1, recovery_epoch: 1 })
+  }
+  if (url.pathname === '/api/reconciliation/identity-tombstones') {
+    return basicOk(req) ? send(res, 200, { contract_version: 1, data: [], has_more: false, next_cursor: null }) : send(res, 401, { error: 'unauthenticated' })
+  }
+  send(res, 404, { error: 'not_found' })
+}).listen(PORT, '127.0.0.1', () => {
+  console.log(`dev identity provider on ${ISSUER}`)
+  console.log(`in .dev.vars: OAUTH_ISSUER=${ISSUER}  OAUTH_CLIENT_ID=${CLIENT_ID}  OAUTH_CLIENT_SECRET=${CLIENT_SECRET}`)
+})
