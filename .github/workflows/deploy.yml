@@ -60,9 +60,21 @@ jobs:
       - name: Deploy
         run: pnpm exec wrangler deploy
       - name: Smoke test
+        # Right after a deploy some locations still run the old version, so each check retries.
         run: |
           set -euo pipefail
-          curl -fsS --retry 10 --retry-delay 6 --retry-all-errors https://labelmerge.vxcv.com/ | grep -q '<div id="root">'
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://labelmerge.vxcv.com/api/me | grep -q '"signInAvailable":true'
-          curl -fsS --retry 5 --retry-delay 3 --retry-all-errors https://labelmerge.vxcv.com/.well-known/oauth-protected-resource/api/v1/mcp | grep -q '"resource":"https://labelmerge.vxcv.com/api/v1/mcp"'
-          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST https://labelmerge.vxcv.com/api/v1/mcp)" = 401
+          site=https://labelmerge.vxcv.com
+          expect() { # what, pattern, curl arguments...
+            local what=$1 pattern=$2 got=''
+            shift 2
+            for attempt in $(seq 1 12); do
+              got=$(curl -sS --max-time 10 "$@" 2>&1) && grep -q -- "$pattern" <<<"$got" && return 0
+              sleep 5
+            done
+            echo "::error::$what: expected $pattern, got: ${got:0:300}"
+            return 1
+          }
+          expect 'home page' '<div id="root">' "$site/"
+          expect 'sign-in available' '"signInAvailable":true' "$site/api/me"
+          expect 'MCP discovery' "\"resource\":\"$site/api/v1/mcp\"" "$site/.well-known/oauth-protected-resource/api/v1/mcp"
+          expect 'MCP challenge' '^401$' -o /dev/null -w '%{http_code}' -X POST "$site/api/v1/mcp"
