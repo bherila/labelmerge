@@ -8,18 +8,12 @@ import { PrintActions, jobSummary } from '../components/PrintActions'
 import { Sharing } from '../components/Sharing'
 import { Notice, button, card, dangerButton, field, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type ListDetail, api } from '../lib/api'
+import { toCsv } from '../lib/csv'
 import { type Entry, MAX_ENTRIES, type Op, cleanLines, newEntryId, printableLabels } from '../lib/entries'
 import { DEFAULT_SETTINGS, buildJobFromLabels } from '../lib/layout'
 import { useMe } from '../lib/me'
 import { type ParserMode, parseLabels } from '../lib/parser'
 import { initialSync, syncReducer, view } from '../lib/sync'
-
-/** RFC 4180 CSV, one row per address and one column per line, for spreadsheets and mail merge. */
-function toCsv(entries: Entry[]): string {
-  const quote = (value: string) => /[",\r\n]/.test(value) || /^[=+\-@]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
-
-  return entries.map((entry) => entry.lines.map(quote).join(',')).join('\r\n') + '\r\n'
-}
 
 function useList(id: string, actor: string) {
   const reducer = useMemo(() => syncReducer(actor), [actor])
@@ -241,7 +235,7 @@ function Title({ list, canEdit, onRename }: { list: ListDetail, canEdit: boolean
           type="button"
           className={button}
           onClick={() => {
-            const url = URL.createObjectURL(new Blob([toCsv(list.entries)], { type: 'text/csv' }))
+            const url = URL.createObjectURL(new Blob([toCsv(list.entries.map((entry) => entry.lines))], { type: 'text/csv' }))
             const link = Object.assign(document.createElement('a'), { href: url, download: `${list.name.replace(/[^A-Za-z0-9 _-]+/g, '').trim() || 'addresses'}.csv` })
             link.click()
             setTimeout(() => URL.revokeObjectURL(url), 10_000)
