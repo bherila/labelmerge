@@ -5,6 +5,8 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), cloudflare()],
+  // Keep fontkit a dynamic import inside the PDF worker.
+  worker: { format: 'es' },
   build: {
     sourcemap: true,
   },

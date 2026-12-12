@@ -93,59 +93,74 @@ export function isEntryId(value: unknown): value is string {
  * never conflict, which is what lets two people edit one list at once.
  */
 export function applyOps(document: ListDocument, ops: Op[], actor: string, at: string): ApplyResult {
-  const entries = document.entries.map((entry) => ({ ...entry }))
   let { name, settings } = document
-  const indexOf = (id: string) => entries.findIndex((entry) => entry.id === id)
-  const insertAfter = (entry: Entry, after: string | null) => {
-    const anchor = after === null ? -1 : indexOf(after)
-    // An anchor someone else removed meanwhile puts the entry at the end rather than failing.
-    entries.splice(after !== null && anchor === -1 ? entries.length : anchor + 1, 0, entry)
+  // Index by ID and link neighbours so even a batch of moves needs no array scans or
+  // reindexing. Only materialize the final order after every revision check has passed.
+  interface Row {
+    entry: Entry
+    previous?: Row
+    next?: Row
   }
+  const rows = new Map<string, Row>()
+  let first: Row | undefined
+  let last: Row | undefined
+
+  function insert(entry: Entry, previous: Row | undefined) {
+    const next = previous ? previous.next : first
+    const row: Row = { entry, previous, next }
+    if (previous) previous.next = row
+    else first = row
+    if (next) next.previous = row
+    else last = row
+    rows.set(entry.id, row)
+  }
+
+  function detach(row: Row) {
+    if (row.previous) row.previous.next = row.next
+    else first = row.next
+    if (row.next) row.next.previous = row.previous
+    else last = row.previous
+    rows.delete(row.entry.id)
+  }
+
+  // Explicit null means prepend. If another editor removed the anchor, append.
+  const anchor = (after: string | null) => after === null ? undefined : rows.get(after) ?? last
+  for (const entry of document.entries) insert({ ...entry }, last)
 
   for (const op of ops) {
     switch (op.op) {
       case 'add': {
-        if (indexOf(op.id) !== -1) {
+        if (rows.has(op.id)) {
           return { ok: false, conflict: { entryId: op.id, reason: 'exists' } }
         }
-        if (entries.length >= MAX_ENTRIES) {
+        if (rows.size >= MAX_ENTRIES) {
           return { ok: false, conflict: { entryId: null, reason: 'too_many' } }
         }
-        insertAfter({ id: op.id, lines: op.lines, include: op.include ?? true, rev: 1, updatedBy: actor, updatedAt: at }, op.after)
+        insert({ id: op.id, lines: op.lines, include: op.include ?? true, rev: 1, updatedBy: actor, updatedAt: at }, anchor(op.after))
         break
       }
-      case 'update': {
-        const index = indexOf(op.id)
-        const entry = entries[index]
-        if (!entry) {
+      case 'update':
+      case 'remove':
+      case 'move': {
+        const row = rows.get(op.id)
+        if (!row) {
+          if (op.op === 'remove') break // Already gone.
           return { ok: false, conflict: { entryId: op.id, reason: 'missing' } }
         }
-        if (entry.rev !== op.rev) {
-          return { ok: false, conflict: { entryId: op.id, reason: 'changed' } }
-        }
-        entries[index] = { ...entry, lines: op.lines ?? entry.lines, include: op.include ?? entry.include, rev: entry.rev + 1, updatedBy: actor, updatedAt: at }
-        break
-      }
-      case 'remove': {
-        const index = indexOf(op.id)
-        const entry = entries[index]
-        if (!entry) {
-          // Already gone: the outcome the remover wanted.
+        const { entry } = row
+        if (op.op === 'move') {
+          detach(row)
+          insert(entry, anchor(op.after === op.id ? null : op.after))
           break
         }
         if (entry.rev !== op.rev) {
           return { ok: false, conflict: { entryId: op.id, reason: 'changed' } }
         }
-        entries.splice(index, 1)
-        break
-      }
-      case 'move': {
-        const index = indexOf(op.id)
-        const [entry] = index === -1 ? [] : entries.splice(index, 1)
-        if (!entry) {
-          return { ok: false, conflict: { entryId: op.id, reason: 'missing' } }
+        if (op.op === 'remove') {
+          detach(row)
+        } else {
+          row.entry = { ...entry, lines: op.lines ?? entry.lines, include: op.include ?? entry.include, rev: entry.rev + 1, updatedBy: actor, updatedAt: at }
         }
-        insertAfter(entry, op.after === op.id ? null : op.after)
         break
       }
       case 'rename':
@@ -157,6 +172,8 @@ export function applyOps(document: ListDocument, ops: Op[], actor: string, at: s
     }
   }
 
+  const entries: Entry[] = []
+  for (let row = first; row; row = row.next) entries.push(row.entry)
   return { ok: true, document: { name, settings, entries } }
 }
 
