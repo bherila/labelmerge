@@ -43,7 +43,8 @@ function fromLink(): Draft | null {
 /** Paste addresses, print them. Nothing leaves the browser unless the list is saved. */
 export function QuickLabels() {
   const { me } = useMe()
-  const [draft, setDraft] = useState(() => fromLink() ?? loadDraft())
+  const [draft, setDraft] = useState(loadDraft)
+  const [linkNumber, setLinkNumber] = useState(0)
   const [dragging, setDragging] = useState(false)
   const { addresses, settings } = draft
   const job = useMemo(() => buildJob(addresses, settings), [addresses, settings])
@@ -58,6 +59,7 @@ export function QuickLabels() {
       const linked = fromLink()
       if (!linked) return
       setDraft(linked)
+      setLinkNumber((n) => n + 1)
       // The addresses are in the draft now; keep them out of the address bar and history.
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     }
@@ -131,7 +133,7 @@ export function QuickLabels() {
           <LayoutFields settings={settings} onSaved={setSettings} onPerPrint={setSettings} onParserMode={(parserMode) => setSettings({ parserMode })} />
         </section>
 
-        <PrintActions job={job} ready={linked !== null} />
+        <PrintActions key={linkNumber} job={job} ready={linkNumber > 0} />
       </div>
 
       <section aria-label="Preview" className="lg:sticky lg:top-6 lg:self-start">
