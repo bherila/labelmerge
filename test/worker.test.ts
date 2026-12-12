@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { signInHref } from '../src/lib/me'
+import { signInHref } from '../src/lib/signIn'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
 import { safeReturnPath } from '../worker/http'
