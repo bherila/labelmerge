@@ -1,7 +1,7 @@
 import { seal, unseal } from './crypto'
 import { type Env, type ProviderConfig, sessionSecret } from './env'
 import { clearCookie, cookie, readCookie } from './http'
-import { type ProviderIdentity, identityStatus } from './provider'
+import { type ApplicationLink, type ProviderIdentity, identityStatus } from './provider'
 
 export const SESSION_COOKIE = '__Host-labelmerge_session'
 const PURPOSE = 'session.v1'
@@ -15,6 +15,8 @@ export const STATUS_FRESHNESS_SECONDS = 5 * 60
  * password reset, disablement or deletion at the provider ends it at the next status check.
  */
 export interface Session {
+  /** Optional navigation snapshot. Sessions issued before the switcher have none. */
+  apps?: ApplicationLink[]
   sub: string
   name: string
   email: string
@@ -50,7 +52,7 @@ export async function sessionCookie(env: Env, session: Session): Promise<string>
 export function newSession(identity: ProviderIdentity): Session {
   const issued = now()
 
-  return {
+  const session: Session = {
     sub: identity.sub,
     name: identity.name,
     email: identity.email,
@@ -61,6 +63,19 @@ export function newSession(identity: ProviderIdentity): Session {
     exp: issued + SESSION_LIFETIME_SECONDS,
     chk: issued,
   }
+  // Budget the UTF-8 payload before base64 expansion. Leave room for the signature,
+  // cookie attributes and a later status refresh. The full launcher is always available.
+  const encoder = new TextEncoder()
+  let remaining = 2700 - encoder.encode(JSON.stringify(session)).length - 10
+  for (const app of identity.apps) {
+    const bytes = encoder.encode(JSON.stringify(app)).length + 1
+    if (bytes > remaining) continue
+    session.apps ??= []
+    session.apps.push(app)
+    remaining -= bytes
+  }
+
+  return session
 }
 
 export async function readSession(request: Request, env: Env): Promise<Session | null> {

@@ -1,7 +1,9 @@
+import type { AppSwitcherConfig } from 'bwh-auth'
 import type { Entry, ListSettings, Op } from './entries'
 
 export interface Me {
   signInAvailable: boolean
+  switcher?: AppSwitcherConfig
   user: { subject: string, name: string, email: string } | null
 }
 

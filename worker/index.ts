@@ -34,7 +34,11 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     }
     const user = auth.kind === 'user' ? { subject: auth.session.sub, name: auth.session.name, email: auth.session.email } : null
 
-    return withCookie(json({ signInAvailable: config !== null, user }), auth.setCookie)
+    const switcher = auth.kind === 'user' && config
+      ? { providerUrl: config.issuer, applications: auth.session.apps ?? [] }
+      : undefined
+
+    return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)
   }
 
   if (!path.startsWith('/api/lists')) {
