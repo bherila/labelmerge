@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 
 import { ApiError, type Me, api } from './api'
+import { signInReturnPath } from './signIn'
 
 interface MeState {
   me: Me | null
@@ -31,6 +32,6 @@ export function useMe(): MeState {
   return useContext(MeContext)
 }
 
-export function signInHref(returnTo: string = window.location.pathname): string {
+export function signInHref(returnTo: string = signInReturnPath(window.location)): string {
   return `/auth/login?return=${encodeURIComponent(returnTo)}`
 }

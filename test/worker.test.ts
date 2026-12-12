@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { signInReturnPath } from '../src/lib/signIn'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
 import { safeReturnPath } from '../worker/http'
@@ -188,6 +189,8 @@ describe('sign-in', () => {
   })
 
   it('only returns to same-site paths', () => {
+    const target = '/lists/123?print=1&skip=2&copies=3'
+    expect(safeReturnPath(signInReturnPath(new URL(APP + target + '#private')))).toBe(target)
     expect(safeReturnPath('/lists?a=1')).toBe('/lists?a=1')
     for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', '/a\nb', null]) {
       expect(safeReturnPath(bad)).toBe('/')
@@ -737,8 +740,8 @@ describe('agent access (OAuth and MCP)', () => {
     const { accessToken } = await connect(['lists:read', 'lists:write'])
     const list = (await tool(accessToken, 'lists_create', { name: 'Edits', addresses: [{ lines: ['Old Name', '1 Main St'] }] })).structuredContent!
     const entry = (list.entries as { id: string, rev: number }[])[0]!
-    const first = await tool(accessToken, 'lists_edit', { id: list.id, changes: [{ op: 'update', id: entry.id, rev: entry.rev, lines: ['New Name', '1 Main St'] }, { op: 'settings', settings: { fontSize: 9 } }] })
-    expect(first.structuredContent).toMatchObject({ saved: true, settings: { fontSize: 9 } })
+    const first = await tool(accessToken, 'lists_edit', { id: list.id, changes: [{ op: 'update', id: entry.id, rev: entry.rev, lines: ['New Name', '1 Main St'] }, { op: 'settings', settings: { fontSize: 9 } }, { op: 'settings', settings: { boldFirstLine: true } }] })
+    expect(first.structuredContent).toMatchObject({ saved: true, settings: { fontSize: 9, boldFirstLine: true } })
 
     const stale = await tool(accessToken, 'lists_edit', { id: list.id, changes: [{ op: 'update', id: entry.id, rev: entry.rev, lines: ['Stale', '1 Main St'] }] })
     expect(stale.structuredContent!.saved).toBe(false)
@@ -750,6 +753,9 @@ describe('agent access (OAuth and MCP)', () => {
 
   it('puts quick-label addresses after # in the link, never on the server', async () => {
     const { accessToken } = await connect(['lists:read'])
+    for (const text of ['x'.repeat(201), Array(13).fill('Line').join('\n')]) {
+      expect((await tool(accessToken, 'labels_quick_link', { text, format: 'blocks' })).isError).toBe(true)
+    }
     const quick = await tool(accessToken, 'labels_quick_link', { addresses: [{ lines: ['Zoë Brontë', '5 Rue Haute'] }, { lines: ['Skip Me'], include: false }], settings: { sheet: '5160', skip: 2 } })
     const url = new URL(quick.structuredContent!.url as string)
     expect(url.origin + url.pathname).toBe(`${APP}/`)
@@ -757,6 +763,18 @@ describe('agent access (OAuth and MCP)', () => {
     const encoded = url.hash.replace('#labels=', '').replace(/-/g, '+').replace(/_/g, '/')
     const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))))
     expect(payload).toEqual({ v: 1, labels: [['Zoë Brontë', '5 Rue Haute']], settings: { sheet: '5160', skip: 2 } })
+  })
+
+  it('includes the membership needed to leave a shared list', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:share'])
+    const previous = provider.status
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const { id } = await createList(await sessionFor({ sub: '7', cv: 1, email: 'sam@example.test' }))
+    provider.status = previous
+    const memberId = crypto.randomUUID()
+    await env.DB.prepare("INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES (?, ?, 'jane@example.test', '42', 'viewer', '7', 'now')").bind(memberId, id).run()
+    expect((await tool(accessToken, 'lists_get', { id })).structuredContent).toMatchObject({ membershipId: memberId })
+    expect((await tool(accessToken, 'lists_remove_member', { id, memberId })).structuredContent).toMatchObject({ removed: true })
   })
 
   it('shares only with the sharing permission', async () => {
