@@ -4,8 +4,8 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/cfworker'
 import { z } from 'zod'
 
-import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, newEntryId } from '../src/lib/entries'
-import { MAX_FONT_SIZE, MIN_FONT_SIZE } from '../src/lib/layout'
+import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, cleanLines, newEntryId } from '../src/lib/entries'
+import { MAX_FONT_SIZE, MAX_LINES_PER_LABEL, MIN_FONT_SIZE } from '../src/lib/layout'
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
 import { SHEETS, labelsPerPage } from '../src/lib/sheets'
@@ -67,6 +67,7 @@ function shapeList(origin: string, data: Json): Json {
     id: list.id,
     name: list.name,
     role: list.role,
+    ...(list.membershipId ? { membershipId: list.membershipId } : {}),
     owner: name(list.ownerSubject),
     version: list.version,
     updatedAt: list.updatedAt,
@@ -80,6 +81,7 @@ function shapeList(origin: string, data: Json): Json {
   }
 }
 
+const copiesSchema = z.number().int().min(1).max(100).optional().describe('Total copies of the first included address. Each remaining address prints once.')
 const linesSchema = z.array(z.string().max(MAX_LINE_LENGTH)).min(1).max(12)
   .describe('The address lines, top to bottom, e.g. ["Jane Doe", "12 Main St", "Springfield, IL 62701"].')
 const addressSchema = z.object({
@@ -248,9 +250,12 @@ export const TOOLS = [
     run: async ({ id, changes }, { env, props, origin }) => {
       const needsCurrent = changes.some((change) => change.op === 'settings')
       const current = needsCurrent ? shapeList(origin, await body(await lists.show(env.DB, props.sub, id))) : null
-      const ops = changes.map((change) => change.op === 'settings'
-        ? { op: 'settings', settings: { ...(current?.settings as Json), ...change.settings } }
-        : change)
+      let settings = current?.settings as Json | undefined
+      const ops = changes.map((change) => {
+        if (change.op !== 'settings') return change
+        settings = { ...settings, ...change.settings }
+        return { op: 'settings', settings }
+      })
       const response = await lists.update(env.DB, props.sub, id, { ops })
       if (response.status === 409) {
         const data = await response.json() as Json
@@ -313,9 +318,9 @@ export const TOOLS = [
   tool({
     name: 'labels_print_link',
     title: 'Link to print a saved list',
-    description: 'A link that opens the list and makes its PDF in the browser, with the ticked addresses and saved layout. skip leaves the first labels of the sheet blank (for a part-used sheet); copies prints each address that many times.',
+    description: 'A link that opens the list and makes its PDF in the browser, with the ticked addresses and saved layout. skip leaves the first labels of the sheet blank (for a part-used sheet); copies repeats only the first included address, for return labels.',
     scope: 'lists:read',
-    input: { id: listId, skip: z.number().int().min(0).max(79).optional(), copies: z.number().int().min(1).max(100).optional() },
+    input: { id: listId, skip: z.number().int().min(0).max(79).optional(), copies: copiesSchema },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async ({ id, skip, copies }, { env, props, origin }) => {
       const list = shapeList(origin, await body(await lists.show(env.DB, props.sub, id)))
@@ -332,12 +337,12 @@ export const TOOLS = [
   tool({
     name: 'labels_quick_link',
     title: 'Link to print addresses without saving',
-    description: 'A link that opens Quick labels with these addresses and settings filled in, nothing saved. The addresses travel in the part of the link after #, which the browser never sends to the server. For long lists, save one with lists_create and use its printUrl instead.',
+    description: 'A link that opens Quick labels with these addresses and settings filled in, nothing saved. copies repeats only the first included address. The addresses travel in the part of the link after #, which the browser never sends to the server. For long lists, save one with lists_create and use its printUrl instead.',
     scope: 'lists:read',
     input: {
       addresses: z.array(addressSchema).max(MAX_ENTRIES).optional(),
       ...importText,
-      settings: settingsSchema.extend({ skip: z.number().int().min(0).max(79).optional(), copies: z.number().int().min(1).max(100).optional() }).optional(),
+      settings: settingsSchema.extend({ skip: z.number().int().min(0).max(79).optional(), copies: copiesSchema }).optional(),
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (input, { origin }) => {
@@ -345,7 +350,14 @@ export const TOOLS = [
       if (entries.length === 0) {
         throw new ToolError('There were no addresses to print.')
       }
-      const url = `${origin}/${quickLinkHash({ labels: entries.map((entry) => entry.lines), settings: input.settings ?? {} })}`
+      const labels = entries.map((entry, index) => {
+        const lines = cleanLines(entry.lines)
+        if (!lines) {
+          throw new ToolError(`Address ${index + 1} needs 1–${MAX_LINES_PER_LABEL} lines of at most ${MAX_LINE_LENGTH} characters each.`)
+        }
+        return lines
+      })
+      const url = `${origin}/${quickLinkHash({ labels, settings: input.settings ?? {} })}`
       if (url.length > MAX_QUICK_LINK_CHARS) {
         throw new ToolError(`That is too long for a link (${entries.length} addresses). Save it as a list with lists_create and give the person its printUrl.`)
       }

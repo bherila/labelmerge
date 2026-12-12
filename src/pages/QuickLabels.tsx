@@ -43,8 +43,7 @@ function fromLink(): Draft | null {
 /** Paste addresses, print them. Nothing leaves the browser unless the list is saved. */
 export function QuickLabels() {
   const { me } = useMe()
-  const [linked] = useState(fromLink)
-  const [draft, setDraft] = useState(() => linked ?? loadDraft())
+  const [draft, setDraft] = useState(() => fromLink() ?? loadDraft())
   const [dragging, setDragging] = useState(false)
   const { addresses, settings } = draft
   const job = useMemo(() => buildJob(addresses, settings), [addresses, settings])
@@ -55,11 +54,17 @@ export function QuickLabels() {
   }, [draft])
 
   useEffect(() => {
-    if (linked) {
+    function loadLink() {
+      const linked = fromLink()
+      if (!linked) return
+      setDraft(linked)
       // The addresses are in the draft now; keep them out of the address bar and history.
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     }
-  }, [linked])
+    loadLink()
+    window.addEventListener('hashchange', loadLink)
+    return () => window.removeEventListener('hashchange', loadLink)
+  }, [])
 
   const update = (patch: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...patch }))
   const setSettings = (patch: Partial<LabelSettings>) => setDraft((previous) => ({ ...previous, settings: normalizeSettings({ ...previous.settings, ...patch }) }))
