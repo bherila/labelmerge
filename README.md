@@ -9,10 +9,16 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   skipping labels already used on a partial sheet, and repeating the first label (return
   addresses).
 - A calibration sheet to check printer alignment on plain paper first.
-- **Your addresses never leave your browser** unless you sign in and save a list. The PDF is
-  made in the page, with [pdf-lib](https://pdf-lib.js.org/), using the standard Helvetica fonts.
+- Quick labels are temporary. **Remember this draft** keeps one snapshot in this browser
+  across visits and sign-outs. Anyone using the same browser profile can see it. Later edits
+  and quick links leave that snapshot alone until you choose **Update remembered draft**.
+  **Forget draft** removes the saved copy and keeps the text on screen for this visit.
+  An older automatic draft can be restored once on the first visit after upgrading.
+- Pasting or importing in Quick labels keeps addresses in the browser unless you save a list.
+  A background Web Worker creates the PDF with [pdf-lib](https://pdf-lib.js.org/) and
+  standard Helvetica fonts.
   When a label has characters Helvetica lacks, the page fetches [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans)
-  (SIL Open Font License 1.1, served from this site) and embeds it, so Latin, Greek, Cyrillic and
+  (SIL Open Font License 1.1, served from this site) and embeds it. Only jobs with a bold first line load the bold font. Latin, Greek, Cyrillic and
   Vietnamese print. Anything Noto Sans lacks too (for example CJK) prints as `?`, and the page
   says which labels were affected.
 - Signing in (OAuth 2 authorization code with PKCE, through the operator's identity provider)
@@ -45,8 +51,9 @@ PDFs are still made in your browser. The assistant gives you a link instead:
 - `labels_print_link`: `/lists/<id>?print=1` (optionally `&skip=` and `&copies=`) opens the saved
   list ready to print.
 - `labels_quick_link`: opens Quick labels with the addresses filled in and nothing saved. They
-  travel after `#` in the link, which the browser never sends to a server, and are removed from
-  the address bar once loaded.
+  travel after `#`, which the browser omits from the page request. The page removes the fragment
+  on load. Treat the full link as private. The assistant and MCP tool process the addresses to
+  create the link, and anyone with the link can read them.
 
 A browser opens a PDF only from a click, so these pages point at the Open PDF button rather than
 opening it themselves.
@@ -108,8 +115,11 @@ the three `OAUTH_*` lines in `.dev.vars`. `scripts/dev-provider.mjs` is a stand-
 provider on `127.0.0.1:8788` that lets you sign in as one of a few made-up people. The Worker
 accepts a plain-HTTP issuer only when both it and the app run on loopback.
 
-Checks: `pnpm type-check`, `pnpm test` (Vitest; the Worker tests run against SQLite with the real
-migrations and a mocked provider), `pnpm build`.
+Run `pnpm type-check`, `pnpm test` and `pnpm build`. The Worker tests use SQLite with the
+real migrations and a mocked provider. After building, run `pnpm test:browser` for Chromium
+coverage of local drafts, quick links and PDF generation. These tests serve only `dist/client`
+on loopback with Python 3 and stub the account response. Install Chromium once with
+`pnpm exec playwright install --only-shell chromium`.
 
 After changing `wrangler.jsonc`, run `pnpm cf-typegen` to regenerate `worker/worker-configuration.d.ts`.
 

@@ -5,30 +5,30 @@ import { useNavigate } from 'react-router'
 import { LayoutFields } from '../components/LayoutFields'
 import { Preview } from '../components/Preview'
 import { PrintActions, jobSummary } from '../components/PrintActions'
-import { card, field, primaryButton } from '../components/ui'
+import { button, card, field, primaryButton } from '../components/ui'
 import { ApiError, api } from '../lib/api'
-import { readStored, writeStored } from '../lib/browser'
+import { readStored } from '../lib/browser'
 import { cleanLines, normalizeListSettings } from '../lib/entries'
 import { DEFAULT_SETTINGS, type LabelSettings, buildJob, normalizeSettings } from '../lib/layout'
 import { signInHref, useMe } from '../lib/me'
 import { parseLabels } from '../lib/parser'
-import { readQuickLinkHash } from '../lib/quickLink'
+import { QUICK_LINK_PREFIX, readQuickLinkHash } from '../lib/quickLink'
 
-const DRAFT_KEY = 'labelmerge.draft.v1'
+const DRAFT_KEY = 'labelmerge.draft.v2'
+const LEGACY_KEY = 'labelmerge.draft.v1'
 
 interface Draft {
   addresses: string
   settings: LabelSettings
 }
 
-function loadDraft(): Draft {
-  const stored = readStored<Partial<Draft>>(DRAFT_KEY)
-
-  return {
-    addresses: typeof stored?.addresses === 'string' ? stored.addresses : '',
-    settings: normalizeSettings(stored?.settings ?? DEFAULT_SETTINGS),
-  }
+function storedDraft(key: string): Draft | null {
+  const stored = readStored<Partial<Draft>>(key)
+  if (typeof stored?.addresses !== 'string' || !stored.addresses.trim()) return null
+  return { addresses: stored.addresses, settings: normalizeSettings(stored.settings) }
 }
+
+const emptyDraft: Draft = { addresses: '', settings: DEFAULT_SETTINGS }
 
 /** Addresses from a quick-label link (`#labels=…`), which replace the draft once. */
 function fromLink(): Draft | null {
@@ -43,7 +43,11 @@ function fromLink(): Draft | null {
 /** Paste addresses, print them. Nothing leaves the browser unless the list is saved. */
 export function QuickLabels() {
   const { me } = useMe()
-  const [draft, setDraft] = useState(loadDraft)
+  const [remembered, setRemembered] = useState(() => storedDraft(DRAFT_KEY))
+  const [previous, setPrevious] = useState(() => storedDraft(LEGACY_KEY))
+  const [draft, setDraft] = useState(() => window.location.hash.startsWith(QUICK_LINK_PREFIX) ? emptyDraft : remembered ?? emptyDraft)
+  const [storageError, setStorageError] = useState('')
+  const [invalidLink, setInvalidLink] = useState(false)
   const [linkNumber, setLinkNumber] = useState(0)
   const [dragging, setDragging] = useState(false)
   const { addresses, settings } = draft
@@ -51,16 +55,33 @@ export function QuickLabels() {
   const previewJob = useDeferredValue(job)
 
   useEffect(() => {
-    writeStored(DRAFT_KEY, draft)
-  }, [draft])
+    // Keep an old auto-save available for recovery in memory only, even in Strict Mode.
+    try {
+      localStorage.removeItem(LEGACY_KEY)
+    } catch {
+      if (previous) setStorageError('Could not remove the previous draft. Clear site data to remove it.')
+    }
+  }, [previous])
+
+  function remember(snapshot: Draft | null) {
+    try {
+      if (snapshot) localStorage.setItem(DRAFT_KEY, JSON.stringify(snapshot))
+      else localStorage.removeItem(DRAFT_KEY)
+      setRemembered(snapshot)
+      setStorageError('')
+    } catch {
+      setStorageError(snapshot ? 'Could not remember this draft on this device.' : 'Could not forget the draft. Clear site data to remove it.')
+    }
+  }
 
   useEffect(() => {
     function loadLink() {
+      if (!window.location.hash.startsWith(QUICK_LINK_PREFIX)) return
       const linked = fromLink()
-      if (!linked) return
-      setDraft(linked)
-      setLinkNumber((n) => n + 1)
-      // The addresses are in the draft now; keep them out of the address bar and history.
+      setInvalidLink(!linked)
+      setDraft(linked ?? emptyDraft)
+      setLinkNumber((n) => linked ? n + 1 : 0)
+      // Remove the fragment even if unreadable. Never print an older draft in its place.
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
     }
     loadLink()
@@ -68,7 +89,10 @@ export function QuickLabels() {
     return () => window.removeEventListener('hashchange', loadLink)
   }, [])
 
-  const update = (patch: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...patch }))
+  function update(patch: Partial<Draft>) {
+    setInvalidLink(false)
+    setDraft((current) => ({ ...current, ...patch }))
+  }
   const setSettings = (patch: Partial<LabelSettings>) => setDraft((previous) => ({ ...previous, settings: normalizeSettings({ ...previous.settings, ...patch }) }))
 
   function readFile(file: File | undefined) {
@@ -107,23 +131,44 @@ export function QuickLabels() {
               rows={14}
               value={addresses}
               spellCheck={false}
+              autoComplete="off"
               aria-describedby="addresses-help addresses-count"
               placeholder={'Jane Doe\n123 Main St\nSpringfield, IL 62701\n\nJohn Roe\n456 Oak Ave\nPortland, OR 97201'}
               onChange={(event) => update({ addresses: event.target.value })}
               className={`${field} font-mono`}
             />
             <p id="addresses-help" className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-              Paste from a spreadsheet (one row per label, one cell per line), a CSV, or blocks separated by a blank line. Drop a file here to import it. Your list stays in this browser unless you save it.
+              Paste from a spreadsheet (one row per label, one cell per line), a CSV, or blocks separated by a blank line. Drop a file here to import it. Addresses are temporary unless you remember a draft or save a list.
             </p>
+            {invalidLink && <p role="alert">This quick link could not be read. Ask for a new link.</p>}
             <p id="addresses-count" aria-live="polite" className={`mt-1 text-sm ${job.error ? 'text-red-700 dark:text-red-400' : 'text-slate-700 dark:text-slate-300'}`}>
               {jobSummary(job)}
             </p>
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={button} disabled={!addresses.trim() || remembered === draft} onClick={() => remember(draft)}>
+              {remembered ? 'Update remembered draft' : 'Remember this draft'}
+            </button>
+            {remembered && <button type="button" className={button} onClick={() => remember(null)}>Forget draft</button>}
+            {previous && (
+              <button type="button" className={button} onClick={() => { update(previous); setPrevious(null) }}>
+                Restore previous draft
+              </button>
+            )}
+          </div>
+          <p role="status" className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+            {remembered
+              ? 'One draft is saved in this browser, even after sign-out. Changes are temporary until you update it.'
+              : 'Remembering saves a copy in this browser. Anyone using this browser profile can see it.'}
+            {previous && ' Your old automatic draft is available to restore until you leave this page.'}
+          </p>
+          {storageError && <p role="alert">{storageError}</p>}
           {me?.user
             ? <SaveAsList addresses={addresses} settings={settings} />
             : me?.signInAvailable && (
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 <a className="font-medium text-blue-700 underline dark:text-blue-400" href={signInHref('/')}>Sign in</a> to save lists, edit them later and share them.
+                {addresses.trim() && draft !== remembered && ' Remember this draft before signing in to keep these addresses.'}
               </p>
             )}
         </section>

@@ -5,7 +5,7 @@ import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS, buildJob } from '../src/lib/layout'
-import { type LoadUnicodeFonts, calibrationPdf, labelsPdf } from '../src/lib/pdf'
+import { type LoadUnicodeFont, calibrationPdf, labelsPdf } from '../src/lib/pdf'
 import { SHEETS } from '../src/lib/sheets'
 
 describe('labelsPdf', () => {
@@ -33,10 +33,9 @@ describe('labelsPdf', () => {
 })
 
 const resolve = createRequire(import.meta.url).resolve
-const loadNotoSans: LoadUnicodeFonts = async () => ({
-  regular: new Uint8Array(await readFile(resolve('@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf'))),
-  bold: new Uint8Array(await readFile(resolve('@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf'))),
-})
+const loadNotoSans: LoadUnicodeFont = async (weight) => new Uint8Array(await readFile(resolve(
+  weight === 'bold' ? '@expo-google-fonts/noto-sans/700Bold/NotoSans_700Bold.ttf' : '@expo-google-fonts/noto-sans/400Regular/NotoSans_400Regular.ttf',
+)))
 
 async function fontsOnFirstPage(bytes: Uint8Array): Promise<string[]> {
   const pdf = await PDFDocument.load(bytes)
@@ -55,6 +54,14 @@ describe('labelsPdf with Unicode fonts', () => {
     expect(load).not.toHaveBeenCalled()
     expect(result).toMatchObject({ embeddedFonts: false, replacedLabels: [] })
     expect(await fontsOnFirstPage(result.bytes)).toEqual(['Helvetica', 'Helvetica-Bold'])
+  })
+
+  it('embeds only regular Noto when bold is off and keeps replacement numbering after a skip', async () => {
+    const job = buildJob('Łucja Example\n\n山田太郎', { ...DEFAULT_SETTINGS, skip: 2 })
+    const result = await labelsPdf(job, loadNotoSans)
+    expect(result.replacedLabels).toEqual([2])
+    expect(result.bytes.length).toBeLessThan(400_000)
+    expect(await fontsOnFirstPage(result.bytes)).toEqual([expect.stringMatching(/^NotoSans-Regular/)])
   })
 
   it('switches to the embedded fonts when a label needs them and still reports what they lack', async () => {

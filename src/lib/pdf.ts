@@ -13,7 +13,7 @@ interface Fonts {
 }
 
 /** Regular and bold TrueType bytes of a font that covers more scripts than Helvetica. */
-export type LoadUnicodeFonts = () => Promise<{ regular: Uint8Array, bold: Uint8Array }>
+export type LoadUnicodeFont = (weight: 'regular' | 'bold') => Promise<Uint8Array>
 
 type Supported = (character: string) => boolean
 
@@ -21,7 +21,7 @@ type Supported = (character: string) => boolean
  * The PDF uses the standard Helvetica fonts when it can: every viewer and printer has them, so
  * nothing is embedded and the file stays small. They cover Latin-1 and the Windows-1252 extras
  * (curly quotes, dashes, €) only. When a label needs anything else, the whole document switches to
- * the fonts from `loadUnicodeFonts` (Noto Sans in the app: Latin, Greek, Cyrillic, Vietnamese),
+ * the fonts from `loadUnicodeFont` (Noto Sans in the app: Latin, Greek, Cyrillic, Vietnamese),
  * embedded whole: pdf-lib's subsetting drops glyphs from Noto Sans. A character neither covers is
  * printed as "?" and reported back to the caller. The on-screen preview still measures with
  * Helvetica's metrics, so a line that only just fits may shrink a little differently in such a PDF.
@@ -40,7 +40,7 @@ function standardSupport(fonts: Fonts): Supported {
 
 function embeddedSupport(fonts: Fonts): Supported {
   const regular = new Set(fonts.regular.getCharacterSet())
-  const bold = new Set(fonts.bold.getCharacterSet())
+  const bold = fonts.bold === fonts.regular ? regular : new Set(fonts.bold.getCharacterSet())
 
   return (character) => {
     const code = character.codePointAt(0)!
@@ -100,18 +100,22 @@ function allSupported(job: Job, supported: Supported): boolean {
   return job.slots.every((label) => !label || label.every((line) => [...line.normalize('NFC')].every(supported)))
 }
 
-async function embedUnicodeFonts(pdf: PDFDocument, load: LoadUnicodeFonts): Promise<Fonts> {
-  const [{ default: fontkit }, bytes] = await Promise.all([import('@pdf-lib/fontkit'), load()])
+async function embedUnicodeFonts(pdf: PDFDocument, load: LoadUnicodeFont, useBold: boolean): Promise<Fonts> {
+  const [{ default: fontkit }, regularBytes, boldBytes] = await Promise.all([
+    import('@pdf-lib/fontkit'), load('regular'), useBold ? load('bold') : undefined,
+  ])
   pdf.registerFontkit(fontkit)
+  const regular = await pdf.embedFont(regularBytes, { subset: false })
+  const bold = boldBytes ? await pdf.embedFont(boldBytes, { subset: false }) : regular
 
-  return { regular: await pdf.embedFont(bytes.regular, { subset: false }), bold: await pdf.embedFont(bytes.bold, { subset: false }) }
+  return { regular, bold }
 }
 
-export async function labelsPdf(job: Job, loadUnicodeFonts?: LoadUnicodeFonts): Promise<LabelsPdf & { embeddedFonts: boolean }> {
+export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Promise<LabelsPdf & { embeddedFonts: boolean }> {
   const pdf = await newDocument(`Avery ${job.settings.sheet} labels`)
   // Checked in a scratch document, so a PDF that switches fonts carries no unused Helvetica.
-  const embeddedFonts = loadUnicodeFonts !== undefined && !allSupported(job, standardSupport(await standardFonts(await PDFDocument.create())))
-  const fonts = embeddedFonts ? await embedUnicodeFonts(pdf, loadUnicodeFonts) : await standardFonts(pdf)
+  const embeddedFonts = loadUnicodeFont !== undefined && !allSupported(job, standardSupport(await standardFonts(await PDFDocument.create())))
+  const fonts = embeddedFonts ? await embedUnicodeFonts(pdf, loadUnicodeFont, job.settings.boldFirstLine) : await standardFonts(pdf)
   const clean = encodable(embeddedFonts ? embeddedSupport(fonts) : standardSupport(fonts))
   const replaced = new Set<number>()
   const fontFor = (bold: boolean) => (bold ? fonts.bold : fonts.regular)

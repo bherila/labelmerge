@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { type ListDocument, MAX_ENTRIES, applyOps, cleanLines, parseOps, printableLabels } from '../src/lib/entries'
+import { type ListDocument, type Op, MAX_ENTRIES, applyOps, cleanLines, parseOps, printableLabels } from '../src/lib/entries'
 import { DEFAULT_SETTINGS } from '../src/lib/layout'
 
 const at = '2026-12-11T00:00:00.000Z'
@@ -46,6 +46,43 @@ describe('applyOps', () => {
     expect(moved.ok && moved.document.entries.map((e) => e.id)).toEqual(['entry-cc', 'entry-aa', 'entry-bb'])
     const full = { ...doc(), entries: Array.from({ length: MAX_ENTRIES }, (_, i) => entry(`entry-${String(i).padStart(4, '0')}`)) }
     expect(applyOps(full, [{ op: 'add', id: 'entry-new1', after: null, lines: ['x'] }], 'b', at)).toEqual({ ok: false, conflict: { entryId: null, reason: 'too_many' } })
+  })
+
+  it('applies a full import and bulk untick without repeated array searches', () => {
+    const ids = Array.from({ length: MAX_ENTRIES }, (_, i) => `entry-${i + 1000}`)
+    const ops = [
+      ...ids.map((id, i) => ({ op: 'add' as const, id, after: ids[i - 1] ?? null, lines: [id] })),
+      ...ids.map((id) => ({ op: 'update' as const, id, rev: 1, include: false })),
+    ]
+    const scans = vi.spyOn(Array.prototype, 'findIndex')
+    try {
+      const result = applyOps(doc(), ops, 'b', at)
+      const count = scans.mock.calls.length
+      expect(result.ok && result.document.entries.map((e) => e.id)).toEqual(ids)
+      expect(result.ok && result.document.entries.every((e) => e.rev === 2 && !e.include)).toBe(true)
+      expect(count).toBeLessThan(5)
+    } finally {
+      scans.mockRestore()
+    }
+  })
+
+  it('preserves anchors and revisions across moves, removal, reuse and a late conflict', () => {
+    const original = doc('entry-aa', 'entry-bb', 'entry-cc')
+    const ops = [
+      { op: 'move', id: 'entry-aa', after: 'entry-cc' },
+      { op: 'remove', id: 'entry-cc', rev: 1 },
+      { op: 'move', id: 'entry-bb', after: 'entry-cc' },
+      { op: 'add', id: 'entry-cc', after: 'entry-aa', lines: ['New'] },
+      { op: 'move', id: 'entry-bb', after: 'entry-bb' },
+      { op: 'update', id: 'entry-cc', rev: 1, include: false },
+    ] satisfies Op[]
+    const result = applyOps(original, ops, 'b', at)
+    expect(result.ok && result.document.entries.map((e) => e.id)).toEqual(['entry-bb', 'entry-aa', 'entry-cc'])
+    expect(result.ok && result.document.entries[2]).toMatchObject({ lines: ['New'], rev: 2, include: false })
+    expect(applyOps(original, [...ops, { op: 'remove', id: 'entry-cc', rev: 1 }], 'b', at)).toEqual({
+      ok: false, conflict: { entryId: 'entry-cc', reason: 'changed' },
+    })
+    expect(original).toEqual(doc('entry-aa', 'entry-bb', 'entry-cc'))
   })
 
   it('prints only ticked entries, in order', () => {

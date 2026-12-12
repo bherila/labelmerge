@@ -71,11 +71,3 @@ export function readStored<T>(key: string): T | null {
     return null
   }
 }
-
-export function writeStored(key: string, value: unknown): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    // Private browsing or a full quota: the page still works, it just will not remember.
-  }
-}
