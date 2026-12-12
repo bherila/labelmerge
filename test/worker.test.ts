@@ -131,6 +131,19 @@ async function signIn(): Promise<{ response: Response, cookie: string | undefine
 }
 
 describe('sign-in', () => {
+  it('shows only matching artwork for a signed-in session without putting images in the cookie', async () => {
+    const url = 'https://notes.example.test/start'
+    const app = { key: 'client-label', name: 'Notes', url }
+    provider.identity.apps = [app, { ...app, key: 'other', url: url + '/other' }]
+    const { cookie } = await signIn()
+    const tile = { key: 'notes', src: '/assets/example.png' }
+    vi.stubGlobal('__SWITCHER_ARTWORK__', { [url]: tile, 'https://other.example.test/': { key: 'other' } })
+    const response = await call('/api/me', { cookie })
+    const me = await response.json() as { switcher: { artwork: unknown } }
+    expect(me.switcher.artwork).toEqual({ [url]: tile })
+    expect(await (await call('/api/me')).json()).toEqual({ signInAvailable: true, user: null })
+  })
+
   it('starts an authorization-code flow with S256 PKCE and a short-lived, host-only cookie', async () => {
     const response = await call('/auth/login')
     expect(response.status).toBe(303)

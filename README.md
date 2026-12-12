@@ -26,7 +26,8 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   search, add more by pasting, rename, copy, delete and download as CSV.
 - After signing in, use **Switch apps** in the header to open the full application
   directory or your account settings. Up to 12 shortcuts from your last sign-in
-  appear when they fit in the session cookie. Opening the menu makes no network request.
+  appear when they fit in the session cookie. Opening the menu loads any custom
+  icons from this site without contacting the other applications.
 - Lists can be shared, by email address, with up to 25 people who can view or edit. Nobody is
   emailed: the owner sends the link, and the list appears for whoever signs in with that
   address, provided the identity provider has verified it. Members can leave; only the owner
@@ -132,6 +133,14 @@ GitHub Actions deploys every push to `main` (`.github/workflows/deploy.yml`): ch
 migrations, then `wrangler deploy`. It needs, in the `production` environment, the secrets
 `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 and the zone's Workers Routes, edit) and
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
+
+For custom switcher icons, set the optional production environment secret
+`SWITCHER_ARTWORK` to a JSON array of objects. Each has a registry `key`, an
+absolute HTTPS launch `url` and a `png` containing base64 PNG bytes or `null`
+for a tinted window glyph. Use only artwork suitable for public static hosting.
+The Worker matches full launch URLs against the signed-in user's shortcuts.
+The mapping stays out of the browser bundle. Refresh the secret and redeploy
+when the registry changes. Without this setting, all tiles use the window glyph.
 
 The KV namespace for agent OAuth is created once, with a credential that has Workers KV Storage
 edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in the repository variable
