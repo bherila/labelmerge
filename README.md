@@ -24,6 +24,9 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
 - Signing in (OAuth 2 authorization code with PKCE, through the operator's identity provider)
   lets you keep lists of up to 1,000 addresses: edit, tick and untick addresses for a print,
   search, add more by pasting, rename, copy, delete and download as CSV.
+- After signing in, use **Switch apps** in the header to open the full application
+  directory or your account settings. Up to 12 shortcuts from your last sign-in
+  appear when they fit in the session cookie. Opening the menu makes no network request.
 - Lists can be shared, by email address, with up to 25 people who can view or edit. Nobody is
   emailed: the owner sends the link, and the list appears for whoever signs in with that
   address, provided the identity provider has verified it. Members can leave; only the owner

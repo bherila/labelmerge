@@ -143,12 +143,40 @@ describe('sign-in', () => {
     expect(response.headers.getSetCookie()[0]).toMatch(/^__Host-labelmerge_signin=.+; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/)
   })
 
+  it('shares only navigation fields from this sign-in and hides them on guest pages', async () => {
+    const app = { key: 'notes', name: 'Notes', url: 'https://notes.example.test/sign-in?from=grid' }
+    provider.identity.apps = [{ ...app, extra: 'unused' }, null, { ...app, url: '/relative' }, { key: 'other' }]
+    const { cookie } = await signIn()
+    provider.calls = []
+    const response = await call('/api/me', { cookie })
+    expect(response.headers.get('Cache-Control')).toContain('no-store')
+    const me = await response.json() as { switcher: unknown }
+    expect(me.switcher).toEqual({ providerUrl: ISSUER, applications: [app] })
+    expect(provider.calls).toEqual([])
+    expect(await (await call('/api/me')).json()).toEqual({ signInAvailable: true, user: null })
+    expect(await (await call('/api/me', { cookie: await sessionFor() })).json()).toMatchObject({
+      switcher: { providerUrl: ISSUER, applications: [] },
+    })
+  })
+
+  it('keeps sign-in working for a large directory and bounds the serialized cookie', async () => {
+    provider.identity.apps = Array.from({ length: 150 }, (_, i) => ({
+      key: 'app-' + i, name: 'Example '.repeat(5) + 'Á⭐', url: 'https://app.example.test/launch/' + i,
+    }))
+    const { cookie } = await signIn()
+    expect(cookie).toBeDefined()
+    expect(cookie!.length).toBeLessThan(3900)
+    const me = await (await call('/api/me', { cookie })).json() as { switcher: { applications: unknown[] } }
+    expect(me.switcher.applications.length).toBeGreaterThan(0)
+    expect(me.switcher.applications.length).toBeLessThanOrEqual(12)
+  })
+
   it('signs in and returns to the requested page', async () => {
     const { response, cookie } = await signIn()
     expect(response.headers.get('Location')).toBe('/lists')
     expect(cookie).toBeDefined()
     const me = await (await call('/api/me', { cookie })).json()
-    expect(me).toEqual({ signInAvailable: true, user: { subject: '42', name: 'Jane Doe', email: 'jane@example.test' } })
+    expect(me).toEqual({ signInAvailable: true, switcher: { providerUrl: ISSUER, applications: [] }, user: { subject: '42', name: 'Jane Doe', email: 'jane@example.test' } })
     const person = await env.DB.prepare('SELECT name, email, email_verified FROM people WHERE subject = ?').bind('42').first()
     expect(person).toEqual({ name: 'Jane Doe', email: 'jane@example.test', email_verified: 1 })
   })

@@ -1,3 +1,4 @@
+import { AppSwitcher, type AuthButtonComponentProps } from 'bwh-auth'
 import { LogIn, LogOut } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router'
@@ -57,6 +58,12 @@ export function Shell() {
   )
 }
 
+function SwitcherButton({ variant: _variant, size: _size, ...props }: AuthButtonComponentProps) {
+  return (
+    <button {...props} className="inline-flex size-10 items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 focus-visible:ring-2 dark:text-slate-200 dark:hover:bg-slate-800" />
+  )
+}
+
 function Account() {
   const { me } = useMe()
   if (!me) {
@@ -76,12 +83,15 @@ function Account() {
   }
 
   return (
-    <form method="post" action="/auth/logout" className="flex items-center gap-3 text-sm">
-      <span className="text-slate-700 dark:text-slate-300" title={me.user.email}>{me.user.name || me.user.email}</span>
-      <button type="submit" className={outline}>
-        <LogOut className="size-4" aria-hidden />
-        Sign out
-      </button>
-    </form>
+    <div className="ml-auto flex min-w-0 items-center gap-2 text-sm">
+      <span className="truncate text-slate-700 dark:text-slate-300" title={me.user.email}>{me.user.name || me.user.email}</span>
+      <form method="post" action="/auth/logout" className="shrink-0">
+        <button type="submit" className={outline}>
+          <LogOut className="size-4" aria-hidden />
+          Sign out
+        </button>
+      </form>
+      <AppSwitcher components={{ Button: SwitcherButton }} config={me.switcher} />
+    </div>
   )
 }

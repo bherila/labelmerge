@@ -63,7 +63,35 @@ export async function exchangeCode(config: ProviderConfig, code: string, verifie
   return body.access_token
 }
 
+export interface ApplicationLink {
+  key: string
+  name: string
+  url: string
+}
+
+/** Navigation is optional. Only keep display fields and valid destinations from sign-in. */
+function applicationLinks(value: unknown): ApplicationLink[] {
+  const links: ApplicationLink[] = []
+  if (!Array.isArray(value)) return links
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const { key, name, url } = item
+    if (typeof key !== 'string' || !key.trim() || typeof name !== 'string' || !name.trim() || typeof url !== 'string') continue
+    let target: URL
+    try {
+      target = new URL(url)
+    } catch {
+      continue
+    }
+    if (target.protocol !== 'https:' || target.username || target.password) continue
+    links.push({ key, name: name.trim(), url: target.href })
+    if (links.length === 12) break
+  }
+  return links
+}
+
 export interface ProviderIdentity {
+  apps: ApplicationLink[]
   sub: string
   name: string
   email: string
@@ -92,6 +120,7 @@ export async function fetchIdentity(config: ProviderConfig, accessToken: string)
     name: typeof body.name === 'string' ? body.name.slice(0, 200) : '',
     email: typeof body.email === 'string' ? body.email.slice(0, 320) : '',
     emailVerified: body.email_verified === true,
+    apps: applicationLinks(body.apps),
     credentialVersion,
     recoveryEpoch,
   }
