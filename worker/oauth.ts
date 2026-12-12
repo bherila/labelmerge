@@ -136,11 +136,34 @@ function problem(message: string, status = 400): Response {
   return page('Cannot connect', `<h1>This connection cannot continue</h1><p>${escape(message)}</p><p><a href="/">Back to labelmerge</a></p>`, status)
 }
 
-/** Where the browser may be sent once the form is submitted (CSP form-action covers redirects). */
-function formTarget(redirectUri: string): string {
-  const url = new URL(redirectUri)
+function isWebCallback(url: URL): boolean {
+  return url.protocol === 'http:' || url.protocol === 'https:'
+}
 
-  return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : url.protocol
+// A web callback may itself redirect to a different site. Chromium applies the consent
+// form's form-action to every redirect in that chain. Finish the POST here and start a
+// separate navigation to the OAuth library's validated callback. Keep native app redirects.
+function returnToClient(redirectTo: string, headers: Headers): Response {
+  const url = new URL(redirectTo)
+  if (!isWebCallback(url)) {
+    headers.set('Location', redirectTo)
+    return new Response(null, { status: 302, headers })
+  }
+
+  headers.delete('Location')
+  headers.set('Content-Type', 'text/html; charset=utf-8')
+  headers.set('Cache-Control', 'no-store')
+  headers.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+  const target = escape(url.href)
+
+  return new Response(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${target}">
+<title>Returning to your app</title>
+<p><a href="${target}" rel="noreferrer">Continue to your app</a></p>
+</html>`, { headers })
 }
 
 function consentPage(details: ConsentDescription, handle: string, requested: string[]): string {
@@ -199,7 +222,9 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
       const parsed = await oauth.parseAuthRequest(request)
       const details = await oauth.describeConsent(parsed)
       const consent = await oauth.beginConsent(parsed)
-      consent.headers.set('Content-Security-Policy', `default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self' ${formTarget(parsed.redirectUri)}`)
+      const callback = new URL(parsed.redirectUri)
+      const formTarget = isWebCallback(callback) ? "'self'" : `'self' ${callback.protocol}`
+      consent.headers.set('Content-Security-Policy', `default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action ${formTarget}`)
       if (auth.setCookie) {
         consent.headers.append('Set-Cookie', auth.setCookie)
       }
@@ -217,7 +242,7 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
     const handle = String(form.get('handle') ?? '')
     if (form.get('decision') !== 'approve') {
       const denied = await oauth.denyConsent(request, handle)
-      return new Response(null, { status: 302, headers: denied.headers })
+      return returnToClient(denied.redirectTo, denied.headers)
     }
     const scope = [...new Set([BASE_SCOPE, ...form.getAll('scope').map(String).filter(isScope)])]
     const approved = await oauth.approveConsent(request, handle, { scope })
@@ -229,12 +254,11 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
       scope: approved.request.scope,
       props,
     })
-    approved.headers.set('Location', redirectTo)
 
-    return new Response(null, { status: 302, headers: approved.headers })
+    return returnToClient(redirectTo, approved.headers)
   } catch (cause) {
     if (cause instanceof AuthorizationError && cause.redirectTo) {
-      return Response.redirect(cause.redirectTo, 302)
+      return request.method === 'POST' ? returnToClient(cause.redirectTo, new Headers()) : Response.redirect(cause.redirectTo, 302)
     }
     if (cause instanceof AuthorizationError) {
       return problem(cause.description ?? 'This request is not valid.')

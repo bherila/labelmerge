@@ -609,6 +609,19 @@ async function consentFor(cookie: string, clientId: string, verifier: string) {
   return { response, html, handle: handle!, cookie: [cookie, ...consentCookies].join('; ') }
 }
 
+/** A fresh navigation lets the callback redirect again without the consent form's CSP. */
+async function callbackTarget(response: Response): Promise<URL> {
+  expect(response.status).toBe(200)
+  expect(response.headers.has('Location')).toBe(false)
+  expect(response.headers.get('Cache-Control')).toContain('no-store')
+  expect(response.headers.getSetCookie().some((value) => value.startsWith('__Host-oauth') && value.includes('Max-Age=0'))).toBe(true)
+  const html = await response.text()
+  const target = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(html)?.[1]
+  expect(target).toBeTruthy()
+  expect(html).toContain(`href="${target}"`)
+  return new URL(target!.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code))))
+}
+
 /** Signs in, registers a client, approves `scopes` and exchanges the code, as an assistant would. */
 async function connect(scopes: string[]): Promise<{ accessToken: string, refreshToken: string, clientId: string }> {
   const { cookie } = await signIn()
@@ -620,8 +633,7 @@ async function connect(scopes: string[]): Promise<{ accessToken: string, refresh
     form.append('scope', scope)
   }
   const approved = await call('/oauth/authorize', { method: 'POST', cookie: consent.cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form.toString() })
-  expect(approved.status).toBe(302)
-  const location = new URL(approved.headers.get('Location')!)
+  const location = await callbackTarget(approved)
   expect(location.origin + location.pathname).toBe(CLIENT_CALLBACK)
   expect(location.searchParams.get('state')).toBe('st-1')
   const token = await call('/oauth/token', {
@@ -683,7 +695,7 @@ describe('agent access (OAuth and MCP)', () => {
     expect(consent.html).toContain('value="lists:write" checked')
     expect(consent.html).toContain('value="lists:share" checked')
     const csp = consent.response.headers.get('Content-Security-Policy')!
-    expect(csp).toContain("form-action 'self' https://client.example.test")
+    expect(csp).toMatch(/form-action 'self'($|;)/)
     expect(csp).toContain("frame-ancestors 'none'")
   })
 
@@ -692,7 +704,7 @@ describe('agent access (OAuth and MCP)', () => {
     const clientId = await registerClient()
     const consent = await consentFor(cookie!, clientId, 'v'.repeat(64))
     const denied = await call('/oauth/authorize', { method: 'POST', cookie: consent.cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ handle: consent.handle, decision: 'deny' }).toString() })
-    const location = new URL(denied.headers.get('Location')!)
+    const location = await callbackTarget(denied)
     expect(location.origin + location.pathname).toBe(CLIENT_CALLBACK)
     expect(location.searchParams.get('error')).toBe('access_denied')
   })
