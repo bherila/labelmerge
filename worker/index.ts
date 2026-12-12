@@ -7,8 +7,21 @@ import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
 import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
+import type { ApplicationLink } from './provider'
 import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
+
+declare const __SWITCHER_ARTWORK__: Record<string, { key: string, src?: string }>
+
+function switcherFor(providerUrl: string, applications: ApplicationLink[]) {
+  const manifest = typeof __SWITCHER_ARTWORK__ === 'undefined' ? {} : __SWITCHER_ARTWORK__
+  const artwork: typeof manifest = {}
+  for (const { url } of applications) {
+    const tile = manifest[url]
+    if (tile) artwork[url] = tile
+  }
+  return { providerUrl, applications, ...(Object.keys(artwork).length ? { artwork } : {}) }
+}
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID}))?)?$`)
@@ -35,7 +48,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     const user = auth.kind === 'user' ? { subject: auth.session.sub, name: auth.session.name, email: auth.session.email } : null
 
     const switcher = auth.kind === 'user' && config
-      ? { providerUrl: config.issuer, applications: auth.session.apps ?? [] }
+      ? switcherFor(config.issuer, auth.session.apps ?? [])
       : undefined
 
     return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)
