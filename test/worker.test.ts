@@ -136,6 +136,7 @@ describe('sign-in', () => {
     expect(response.status).toBe(303)
     const location = new URL(response.headers.get('Location')!)
     expect(location.origin + location.pathname).toBe(`${ISSUER}/oauth/authorize`)
+    expect(location.searchParams.get('scope')).toBe('identity:read')
     expect(location.searchParams.get('code_challenge_method')).toBe('S256')
     expect(location.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(location.searchParams.get('redirect_uri')).toBe(`${APP}/auth/callback`)
