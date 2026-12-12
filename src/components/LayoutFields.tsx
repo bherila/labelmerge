@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { type LabelSettings, MAX_FONT_SIZE, MAX_LABELS, MIN_FONT_SIZE } from '../lib/layout'
+import type { ListSettings } from '../lib/entries'
+import { type LabelSettings, MAX_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LABELS, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../lib/layout'
 import { SHEETS, describeSheet, labelsPerPage, sheetFor } from '../lib/sheets'
 import { field } from './ui'
 
@@ -49,7 +50,6 @@ function NumberField({ value, onChange, commitOnBlur = false, ...input }: {
   )
 }
 
-type Saved = Pick<LabelSettings, 'sheet' | 'fontSize' | 'verticalAlign' | 'boldFirstLine'>
 type PerPrint = Pick<LabelSettings, 'skip' | 'copies'>
 
 /**
@@ -58,7 +58,7 @@ type PerPrint = Pick<LabelSettings, 'skip' | 'copies'>
  */
 export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, readOnly = false, commitOnBlur = false }: {
   settings: LabelSettings
-  onSaved: (patch: Partial<Saved>) => void
+  onSaved: (patch: Partial<ListSettings>) => void
   onPerPrint: (patch: Partial<PerPrint>) => void
   onParserMode?: (mode: LabelSettings['parserMode']) => void
   readOnly?: boolean
@@ -97,6 +97,19 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
         <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={MIN_FONT_SIZE} max={MAX_FONT_SIZE} step={0.5} value={settings.fontSize} onChange={(fontSize) => onSaved({ fontSize })} />
         <span className={hint}>Long labels shrink to fit.</span>
       </label>
+      <fieldset className="grid min-w-0 grid-cols-2 gap-4 sm:col-span-2">
+        <legend className="mb-2 text-sm font-medium">Extra margin per label (in)</legend>
+        <label className="text-sm">
+          Horizontal
+          <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={0} max={MAX_HORIZONTAL_MARGIN} step={0.001} value={settings.horizontalMargin} onChange={(horizontalMargin) => onSaved({ horizontalMargin })} />
+          <span className={hint}>Left and right (0–{MAX_HORIZONTAL_MARGIN} in)</span>
+        </label>
+        <label className="text-sm">
+          Vertical
+          <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={0} max={MAX_VERTICAL_MARGIN} step={0.001} value={settings.verticalMargin} onChange={(verticalMargin) => onSaved({ verticalMargin })} />
+          <span className={hint}>Top and bottom (0–{MAX_VERTICAL_MARGIN} in)</span>
+        </label>
+      </fieldset>
       <label className="text-sm">
         Skip labels on the first sheet
         <NumberField inputMode="numeric" min={0} max={perPage - 1} value={settings.skip} onChange={(skip) => onPerPrint({ skip })} />

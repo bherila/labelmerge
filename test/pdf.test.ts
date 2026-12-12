@@ -9,6 +9,11 @@ import { type LoadUnicodeFonts, calibrationPdf, labelsPdf } from '../src/lib/pdf
 import { SHEETS } from '../src/lib/sheets'
 
 describe('labelsPdf', () => {
+  it('reports a line that cannot fit inside the extra horizontal margin at the font floor', async () => {
+    const job = buildJob('W'.repeat(20), { ...DEFAULT_SETTINGS, sheet: '5160', horizontalMargin: 1, skip: 2 })
+    await expect(labelsPdf(job)).rejects.toThrow(/Label 1.*horizontal margin/)
+  })
+
   it('makes one letter page per sheet of labels on every supported sheet', async () => {
     for (const sheet of Object.keys(SHEETS)) {
       const job = buildJob(Array.from({ length: 31 }, (_, i) => `Person ${i}\t${i} Main St`).join('\n'), { ...DEFAULT_SETTINGS, sheet, boldFirstLine: true })

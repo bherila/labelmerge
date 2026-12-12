@@ -731,15 +731,16 @@ describe('agent access (OAuth and MCP)', () => {
     const created = await tool(accessToken, 'lists_create', {
       name: 'Holiday cards',
       text: 'Jane Doe\n1 Main St\n\nSam Roe\n2 Oak Ave',
-      settings: { sheet: '5160', boldFirstLine: true },
+      settings: { sheet: '5160', boldFirstLine: true, horizontalMargin: 0.125, verticalMargin: 0.05 },
     })
     expect(created.isError).toBeFalsy()
     const list = created.structuredContent!
     expect(list).toMatchObject({ name: 'Holiday cards', entryCount: 2, url: `${APP}/lists/${list.id}`, printUrl: `${APP}/lists/${list.id}?print=1` })
-    expect(list.settings).toMatchObject({ sheet: '5160', boldFirstLine: true })
+    expect(list.settings).toMatchObject({ sheet: '5160', boldFirstLine: true, horizontalMargin: 0.125, verticalMargin: 0.05 })
 
     const { cookie } = await signIn()
     const web = await (await call(`/api/lists/${list.id}`, { cookie })).json() as { list: { entries: { lines: string[] }[] } }
+    expect(web.list).toMatchObject({ settings: { horizontalMargin: 0.125, verticalMargin: 0.05 } })
     expect(web.list.entries.map((entry) => entry.lines)).toEqual([['Jane Doe', '1 Main St'], ['Sam Roe', '2 Oak Ave']])
 
     const added = await tool(accessToken, 'lists_add_addresses', { id: list.id, addresses: [{ lines: ['Ann Lee', '3 Elm Rd'] }] })

@@ -7,7 +7,7 @@ const at = '2026-12-11T00:00:00.000Z'
 const entry = (id: string, rev = 1, lines = [id]) => ({ id, lines, include: true, rev, updatedBy: 'a', updatedAt: at })
 const doc = (...ids: string[]): ListDocument => ({
   name: 'List',
-  settings: { sheet: DEFAULT_SETTINGS.sheet, fontSize: 11, verticalAlign: 'top', boldFirstLine: false },
+  settings: { sheet: DEFAULT_SETTINGS.sheet, fontSize: 11, verticalAlign: 'top', boldFirstLine: false, horizontalMargin: 0, verticalMargin: 0 },
   entries: ids.map((id) => entry(id)),
 })
 
@@ -57,7 +57,7 @@ describe('applyOps', () => {
 describe('parseOps', () => {
   it('cleans values and rejects anything malformed', () => {
     expect(parseOps([{ op: 'rename', name: '  Holiday   cards ' }])).toEqual([{ op: 'rename', name: 'Holiday cards' }])
-    expect(parseOps([{ op: 'settings', settings: { fontSize: 99, skip: 3 } }])).toEqual([{ op: 'settings', settings: { sheet: '48163', fontSize: 14, verticalAlign: 'top', boldFirstLine: false } }])
+    expect(parseOps([{ op: 'settings', settings: { fontSize: 99, skip: 3 } }])).toEqual([{ op: 'settings', settings: { sheet: '48163', fontSize: 14, verticalAlign: 'top', boldFirstLine: false, horizontalMargin: 0, verticalMargin: 0 } }])
     for (const bad of [[], 'x', [{ op: 'drop' }], [{ op: 'add', id: 'short', after: null, lines: ['x'] }], [{ op: 'update', id: 'entry-aa', rev: 0, lines: ['x'] }],
       [{ op: 'update', id: 'entry-aa', rev: 1 }], [{ op: 'add', id: 'entry-aa', after: null, lines: Array(13).fill('x') }], [{ op: 'rename', name: '' }]]) {
       expect(parseOps(bad)).toBeNull()

@@ -39,6 +39,29 @@ describe('buildJob', () => {
 describe('placeLabel', () => {
   const job = buildJob('x', { ...DEFAULT_SETTINGS, sheet: '5160' })
 
+  it('insets each label independently without moving the sheet grid', () => {
+    for (const slot of [0, 4, 30]) {
+      const original = placeLabel(['a'], slot, job, measure)
+      for (const [horizontalMargin, verticalMargin] of [[0.125, 0], [0, 0.1], [0.125, 0.1]] as const) {
+        const settings = { ...job.settings, horizontalMargin, verticalMargin }
+        const placed = placeLabel(['a'], slot, { ...job, settings }, measure)
+        expect(placed).toMatchObject({ left: original.left, top: original.top, width: original.width, height: original.height })
+        expect(placed.lines[0]!.left).toBeCloseTo(original.lines[0]!.left + horizontalMargin)
+        expect(placed.lines[0]!.top).toBeCloseTo(original.lines[0]!.top + verticalMargin)
+      }
+    }
+  })
+
+  it('fits text between both margins and keeps centred blocks centred', () => {
+    const settings = { ...job.settings, horizontalMargin: 0.5, verticalMargin: 0.2, verticalAlign: 'center' as const }
+    const placed = placeLabel(['x'.repeat(22), 'b', 'c', 'd'], 0, { ...job, settings }, measure)
+    expect(placed.lines[0]!.size).toBeLessThan(7)
+    expect(placed.lineHeight * 4).toBeLessThanOrEqual(0.44)
+    expect(placed.lines[0]!.top + placed.lineHeight * 2).toBeCloseTo(placed.top + 0.5)
+    expect(placed.innerWidthPoints).toBeCloseTo((2.625 - 2 * 0.58) * 72)
+    expect(buildJob('a\nb\nc\nd', { ...settings, parserMode: 'blocks', verticalMargin: 0.35 }).error).toMatch(/vertical margin/)
+  })
+
   it('places the slot by column and row, wrapping rows onto the next page', () => {
     expect(placeLabel(['a'], 4, job, measure)).toMatchObject({ left: 0.1875 + 2.75, top: 0.5 + 1 })
     expect(placeLabel(['a'], 30, job, measure)).toMatchObject({ left: 0.1875, top: 0.5 })

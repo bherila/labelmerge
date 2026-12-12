@@ -8,7 +8,7 @@ import { PrintActions, jobSummary } from '../components/PrintActions'
 import { card, field, primaryButton } from '../components/ui'
 import { ApiError, api } from '../lib/api'
 import { readStored, writeStored } from '../lib/browser'
-import { cleanLines } from '../lib/entries'
+import { cleanLines, normalizeListSettings } from '../lib/entries'
 import { DEFAULT_SETTINGS, type LabelSettings, buildJob, normalizeSettings } from '../lib/layout'
 import { signInHref, useMe } from '../lib/me'
 import { parseLabels } from '../lib/parser'
@@ -162,8 +162,7 @@ function SaveAsList({ addresses, settings }: { addresses: string, settings: Labe
     setBusy(true)
     setProblem(null)
     try {
-      const { sheet, fontSize, verticalAlign, boldFirstLine } = settings
-      const list = await api.create({ name, settings: { sheet, fontSize, verticalAlign, boldFirstLine }, entries: entries.map((lines) => ({ lines: lines ?? [] })) })
+      const list = await api.create({ name, settings: normalizeListSettings(settings), entries: entries.map((lines) => ({ lines: lines ?? [] })) })
       await navigate(`/lists/${list.id}`)
     } catch (cause) {
       setProblem(cause instanceof ApiError ? cause.message : 'Could not save the list.')

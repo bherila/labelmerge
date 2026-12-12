@@ -9,6 +9,9 @@ export const MAX_FONT_SIZE = 14
 /** Lines that still overflow at the minimum size are shrunk down to this, never below. */
 export const FLOOR_FONT_SIZE = 4
 export const LABEL_PADDING_INCHES = 0.08
+// Leave room for text even on the smallest supported sheet.
+export const MAX_HORIZONTAL_MARGIN = 1
+export const MAX_VERTICAL_MARGIN = 0.35
 export const LINE_HEIGHT_FACTOR = 1.35
 
 export type VerticalAlign = 'top' | 'center'
@@ -17,6 +20,9 @@ export interface LabelSettings {
   sheet: string
   parserMode: ParserMode
   fontSize: number
+  /** Extra inches on each side, in addition to the standard label padding. */
+  horizontalMargin: number
+  verticalMargin: number
   verticalAlign: VerticalAlign
   boldFirstLine: boolean
   /** Labels to leave empty at the start of the first sheet (a partly used sheet). */
@@ -29,6 +35,8 @@ export const DEFAULT_SETTINGS: LabelSettings = {
   sheet: DEFAULT_SHEET,
   parserMode: 'auto',
   fontSize: 11,
+  horizontalMargin: 0,
+  verticalMargin: 0,
   verticalAlign: 'top',
   boldFirstLine: false,
   skip: 0,
@@ -39,6 +47,10 @@ function clampInteger(value: unknown, min: number, max: number, fallback: number
   const number = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : Number.NaN
 
   return Number.isFinite(number) ? Math.min(max, Math.max(min, Math.trunc(number))) : fallback
+}
+
+function margin(value: unknown, max: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : 0
 }
 
 /** Coerce anything (stored JSON, form state) into valid settings, falling back per field. */
@@ -53,6 +65,8 @@ export function normalizeSettings(value: unknown): LabelSettings {
     sheet,
     parserMode: isParserMode(input.parserMode) ? input.parserMode : DEFAULT_SETTINGS.parserMode,
     fontSize,
+    horizontalMargin: margin(input.horizontalMargin, MAX_HORIZONTAL_MARGIN),
+    verticalMargin: margin(input.verticalMargin, MAX_VERTICAL_MARGIN),
     verticalAlign: input.verticalAlign === 'center' ? 'center' : 'top',
     boldFirstLine: input.boldFirstLine === true,
     skip: clampInteger(input.skip, 0, labelsPerPage(sheetFor(sheet)) - 1, 0),
@@ -95,6 +109,14 @@ export function buildJobFromLabels(parsed: Label[], settingsInput: LabelSettings
   const tooLong = parsed.findIndex((label) => label.length > MAX_LINES_PER_LABEL)
   if (tooLong !== -1) {
     return empty(`Label ${tooLong + 1} has ${parsed[tooLong]?.length ?? 0} lines; a label can have at most ${MAX_LINES_PER_LABEL}.`)
+  }
+
+  if (settings.verticalMargin > 0) {
+    const height = spec.labelHeight - 2 * (LABEL_PADDING_INCHES + settings.verticalMargin)
+    const overflow = parsed.findIndex((label) => label.length * lineHeightInches(FLOOR_FONT_SIZE) > height + 1e-9)
+    if (overflow !== -1) {
+      return empty(`Label ${overflow + 1} is too tall. Reduce the vertical margin or use fewer lines.`)
+    }
   }
 
   const labelCount = parsed.length + settings.copies - 1
@@ -143,6 +165,7 @@ export interface PlacedLabel {
   height: number
   /** Distance between baselines, shared by every line of the label. */
   lineHeight: number
+  innerWidthPoints: number
   lines: PlacedLine[]
 }
 
@@ -150,7 +173,7 @@ export interface PlacedLabel {
  * Position one label's lines. The label's font starts at the chosen size and steps down by half a
  * point until every line fits the label's width and the lines fit its height, stopping at
  * `MIN_FONT_SIZE`. A line still too wide at that size is shrunk on its own (down to
- * `FLOOR_FONT_SIZE`) so it is never cut off.
+ * `FLOOR_FONT_SIZE`) and additional vertical margins can shrink the block to the same floor.
  */
 export function placeLabel(lines: Label, slot: number, job: Job, measure: Measure): PlacedLabel {
   const { spec, settings } = job
@@ -158,8 +181,10 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
   const row = Math.floor(slot / spec.columns) % spec.rows
   const left = spec.leftMargin + column * spec.hPitch
   const top = spec.topMargin + row * spec.vPitch
-  const innerWidth = (spec.labelWidth - LABEL_PADDING_INCHES * 2) * 72
-  const innerHeight = spec.labelHeight - LABEL_PADDING_INCHES * 2
+  const insetX = LABEL_PADDING_INCHES + settings.horizontalMargin
+  const insetY = LABEL_PADDING_INCHES + settings.verticalMargin
+  const innerWidth = (spec.labelWidth - insetX * 2) * 72
+  const innerHeight = spec.labelHeight - insetY * 2
   const bold = (index: number) => settings.boldFirstLine && index === 0
 
   const fits = (size: number) => lines.length * lineHeightInches(size) <= innerHeight
@@ -170,9 +195,13 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
     size -= 0.5
   }
 
+  // A reduced height can require a smaller block even when each line fits horizontally.
+  while (settings.verticalMargin > 0 && size > FLOOR_FONT_SIZE && lines.length * lineHeightInches(size) > innerHeight) {
+    size -= 0.5
+  }
   const lineHeight = lineHeightInches(size)
   const blockHeight = lines.length * lineHeight
-  const startTop = top + LABEL_PADDING_INCHES
+  const startTop = top + insetY
     + (settings.verticalAlign === 'center' ? Math.max(0, (innerHeight - blockHeight) / 2) : 0)
 
   return {
@@ -181,11 +210,12 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
     width: spec.labelWidth,
     height: spec.labelHeight,
     lineHeight,
+    innerWidthPoints: innerWidth,
     lines: lines.map((text, index) => {
       const width = measure(text, size, bold(index))
       const lineSize = width > innerWidth ? Math.max(FLOOR_FONT_SIZE, (size * innerWidth) / width) : size
 
-      return { text, bold: bold(index), size: lineSize, top: startTop + index * lineHeight, left: left + LABEL_PADDING_INCHES }
+      return { text, bold: bold(index), size: lineSize, top: startTop + index * lineHeight, left: left + insetX }
     }),
   }
 }
