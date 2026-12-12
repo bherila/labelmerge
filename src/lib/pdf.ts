@@ -142,6 +142,10 @@ export async function labelsPdf(job: Job, loadUnicodeFonts?: LoadUnicodeFonts): 
         if (line.text === '') {
           continue
         }
+        if (job.settings.horizontalMargin > 0 && measure(line.text, line.size, line.bold) > placed.innerWidthPoints + 0.001) {
+          const number = pageIndex * perPage + index - skip + 1
+          throw new Error(`Label ${number} is too wide. Reduce the horizontal margin or shorten the line.`)
+        }
         const font = fontFor(line.bold)
         // Centre the glyphs vertically in the line's box, as the original renderer did.
         const glyphHeight = font.heightAtSize(line.size)

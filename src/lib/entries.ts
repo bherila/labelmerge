@@ -24,12 +24,12 @@ export interface Entry {
 }
 
 /** The layout saved with a list. Skip and copies are chosen per print, so they are not saved. */
-export type ListSettings = Pick<LabelSettings, 'sheet' | 'fontSize' | 'verticalAlign' | 'boldFirstLine'>
+export type ListSettings = Pick<LabelSettings, 'sheet' | 'horizontalMargin' | 'verticalMargin' | 'fontSize' | 'verticalAlign' | 'boldFirstLine'>
 
 export function normalizeListSettings(value: unknown): ListSettings {
-  const { sheet, fontSize, verticalAlign, boldFirstLine } = normalizeSettings({ ...DEFAULT_SETTINGS, ...(typeof value === 'object' && value !== null ? value : {}) })
+  const { sheet, horizontalMargin, verticalMargin, fontSize, verticalAlign, boldFirstLine } = normalizeSettings({ ...DEFAULT_SETTINGS, ...(typeof value === 'object' && value !== null ? value : {}) })
 
-  return { sheet, fontSize, verticalAlign, boldFirstLine }
+  return { sheet, horizontalMargin, verticalMargin, fontSize, verticalAlign, boldFirstLine }
 }
 
 export interface ListDocument {

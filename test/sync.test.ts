@@ -6,7 +6,7 @@ import { type SyncState, initialSync, syncReducer, view } from '../src/lib/sync'
 const at = '2026-12-11T00:00:00.000Z'
 const list = (version: number, entries: [string, string, number][]): ListDetail => ({
   id: 'l', name: 'List', role: 'editor', ownerSubject: '1', version, createdAt: at, updatedAt: at, updatedBy: '1', people: {},
-  settings: { sheet: '48163', fontSize: 11, verticalAlign: 'top', boldFirstLine: false },
+  settings: { sheet: '48163', fontSize: 11, verticalAlign: 'top', boldFirstLine: false, horizontalMargin: 0, verticalMargin: 0 },
   entries: entries.map(([id, line, rev]) => ({ id, lines: [line], include: true, rev, updatedBy: '1', updatedAt: at })),
 })
 const reduce = syncReducer('me')

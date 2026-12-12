@@ -10,7 +10,7 @@ import { EditorSkeleton } from '../components/Skeleton'
 import { Notice, button, card, dangerButton, field, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type ListDetail, api } from '../lib/api'
 import { toCsv } from '../lib/csv'
-import { type Entry, MAX_ENTRIES, type Op, cleanLines, newEntryId, printableLabels } from '../lib/entries'
+import { type Entry, MAX_ENTRIES, type Op, cleanLines, newEntryId, normalizeListSettings, printableLabels } from '../lib/entries'
 import { DEFAULT_SETTINGS, buildJobFromLabels } from '../lib/layout'
 import { useMe } from '../lib/me'
 import { type ParserMode, parseLabels } from '../lib/parser'
@@ -143,12 +143,12 @@ function Editor({ id }: { id: string }) {
 
         <section aria-labelledby="layout-heading" className={card}>
           <h2 id="layout-heading" className="text-sm font-semibold">Layout</h2>
-          {!canEdit && <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">The owner sets the sheet and font. You can still skip labels or add copies for your print.</p>}
+          {!canEdit && <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">The owner sets the sheet, margins and text style. You can still skip labels or add copies for your print.</p>}
           <LayoutFields
             settings={settings}
             readOnly={!canEdit}
             commitOnBlur
-            onSaved={(patch) => change([{ op: 'settings', settings: { ...list.settings, ...patch } }])}
+            onSaved={(patch) => change([{ op: 'settings', settings: normalizeListSettings({ ...list.settings, ...patch }) }])}
             onPerPrint={(patch) => setPerPrint((previous) => ({ ...previous, ...patch }))}
           />
         </section>

@@ -5,7 +5,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validatio
 import { z } from 'zod'
 
 import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, cleanLines, newEntryId } from '../src/lib/entries'
-import { MAX_FONT_SIZE, MAX_LINES_PER_LABEL, MIN_FONT_SIZE } from '../src/lib/layout'
+import { MAX_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../src/lib/layout'
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
 import { SHEETS, labelsPerPage } from '../src/lib/sheets'
@@ -91,6 +91,8 @@ const addressSchema = z.object({
 const settingsSchema = z.object({
   sheet: z.enum(Object.keys(SHEETS) as [string, ...string[]]).optional().describe('Avery sheet number; see sheets_list.'),
   fontSize: z.number().min(MIN_FONT_SIZE).max(MAX_FONT_SIZE).optional().describe('Point size; text shrinks automatically to fit.'),
+  horizontalMargin: z.number().min(0).max(MAX_HORIZONTAL_MARGIN).optional().describe('Extra inches on both the left and right of each label.'),
+  verticalMargin: z.number().min(0).max(MAX_VERTICAL_MARGIN).optional().describe('Extra inches on both the top and bottom of each label.'),
   verticalAlign: z.enum(['top', 'center']).optional(),
   boldFirstLine: z.boolean().optional(),
 }).describe('Print layout saved with the list.')
