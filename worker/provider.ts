@@ -40,6 +40,7 @@ export function authorizeUrl(config: ProviderConfig, state: string, challenge: s
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     response_type: 'code',
+    scope: 'identity:read',
     state,
     code_challenge: challenge,
     code_challenge_method: 'S256',
