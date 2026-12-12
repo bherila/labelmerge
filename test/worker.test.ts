@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { signInHref } from '../src/lib/signIn'
+import { signInReturnPath } from '../src/lib/signIn'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
 import { safeReturnPath } from '../worker/http'
@@ -190,8 +190,7 @@ describe('sign-in', () => {
 
   it('only returns to same-site paths', () => {
     const target = '/lists/123?print=1&skip=2&copies=3'
-    vi.stubGlobal('window', { location: new URL(APP + target + '#private') })
-    expect(safeReturnPath(new URL(signInHref(), APP).searchParams.get('return'))).toBe(target)
+    expect(safeReturnPath(signInReturnPath(new URL(APP + target + '#private')))).toBe(target)
     expect(safeReturnPath('/lists?a=1')).toBe('/lists?a=1')
     for (const bad of ['//evil.test', '/\\evil.test', 'https://evil.test', '/a\nb', null]) {
       expect(safeReturnPath(bad)).toBe('/')
