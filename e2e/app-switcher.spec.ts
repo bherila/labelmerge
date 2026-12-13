@@ -32,25 +32,34 @@ for (const width of [375, 1280]) {
       { key: 'notes', name: 'Notes', url: 'https://notes.example.test/sign-in' },
       { key: 'calendar', name: 'Calendar', url: 'https://calendar.example.test/launch' },
     ]
+    const notes = '/api/application-icons/' + 'a'.repeat(64) + '.png'
+    const missing = '/api/application-icons/' + 'b'.repeat(64) + '.png'
     const artwork = {
-      [applications[0]!.url]: { key: 'notes', src: '/assets/notes.png' },
-      [applications[1]!.url]: { key: 'calendar', src: '/assets/missing.png' },
+      [applications[0]!.url]: { key: 'notes', src: notes },
+      [applications[1]!.url]: { key: 'calendar', src: missing },
     }
-    await page.route('**/assets/notes.png', route => route.fulfill({
+    let lookups = 0
+    await page.route('**/api/application-artwork', route => {
+      lookups++
+      return route.fulfill({ json: { artwork } })
+    })
+    await page.route('**' + notes, route => route.fulfill({
       contentType: 'image/png',
       body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
     }))
-    await page.route('**/assets/missing.png', route => route.fulfill({ status: 404 }))
+    await page.route('**' + missing, route => route.fulfill({ status: 404 }))
     const external: string[] = []
     await page.route(url => url.protocol === 'https:', route => {
       external.push(route.request().url())
       return route.fulfill({ contentType: 'text/html', body: '<h1>Application directory</h1>' })
     })
     await page.route('**/api/me', route => route.fulfill({ json: {
-      signInAvailable: true, user, switcher: { providerUrl, applications, artwork },
+      signInAvailable: true, user, switcher: { providerUrl, applications },
     } }))
     await page.goto('/')
     const trigger = page.getByRole('button', { name: 'Switch apps' })
+    await expect(trigger).toBeVisible()
+    expect(lookups).toBe(0)
     await trigger.click()
     const panel = page.getByRole('navigation', { name: 'Your applications' })
     const box = await panel.boundingBox()
@@ -66,8 +75,33 @@ for (const width of [375, 1280]) {
     await expect(trigger).toBeFocused()
     await expect(panel).toHaveCount(0)
     expect(external).toEqual([])
+    expect(lookups).toBe(1)
     await trigger.click()
     await panel.getByRole('link', { name: 'All applications' }).click()
     await expect(page).toHaveURL(providerUrl + '/applications')
   })
 }
+
+test('a slow or missing artwork service leaves shortcut navigation available', async ({ page }) => {
+  const applications = [{ key: 'notes', name: 'Notes', url: 'https://notes.example.test/' }]
+  await page.route('**/api/me', route => route.fulfill({ json: {
+    signInAvailable: true, user, switcher: { providerUrl, applications },
+  } }))
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/application-artwork', async route => {
+    await pending
+    await route.fulfill({ status: 503 })
+  })
+  await page.goto('/')
+  const lookup = page.waitForRequest('**/api/application-artwork')
+  await page.getByRole('button', { name: 'Switch apps' }).click()
+  await lookup
+  const link = page.getByRole('link', { name: 'Notes' })
+  await expect(link).toBeVisible()
+  const done = page.waitForResponse('**/api/application-artwork')
+  release()
+  await done
+  await expect(link).toHaveAttribute('href', applications[0]!.url)
+  await expect(link.locator('svg')).toBeVisible()
+})

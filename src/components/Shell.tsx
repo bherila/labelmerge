@@ -1,8 +1,9 @@
-import { AppSwitcher, type AuthButtonComponentProps } from 'bwh-auth'
+import { AppSwitcher, type AppSwitcherConfig, type AuthButtonComponentProps } from 'bwh-auth'
 import { LogIn, LogOut } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router'
 
+import { api } from '../lib/api'
 import { signInHref, useMe } from '../lib/me'
 import { Bone } from './Skeleton'
 import { Notice } from './ui'
@@ -64,6 +65,24 @@ function SwitcherButton({ variant: _variant, size: _size, ...props }: AuthButton
   )
 }
 
+function Switcher({ config }: { config: AppSwitcherConfig }) {
+  const [artwork, setArtwork] = useState(config.artwork)
+  const nextLookup = useRef(0)
+
+  // Load on first interaction. Links work immediately, including during a provider outage.
+  function loadArtwork() {
+    if (!Array.isArray(config.applications) || !config.applications.length || Date.now() < nextLookup.current) return
+    nextLookup.current = Date.now() + 30_000
+    api.applicationArtwork().then(result => setArtwork(result.artwork)).catch(() => {})
+  }
+
+  return (
+    <div className="contents" onFocusCapture={loadArtwork} onClickCapture={loadArtwork}>
+      <AppSwitcher components={{ Button: SwitcherButton }} config={{ ...config, artwork }} />
+    </div>
+  )
+}
+
 function Account() {
   const { me } = useMe()
   if (!me) {
@@ -91,7 +110,7 @@ function Account() {
           Sign out
         </button>
       </form>
-      <AppSwitcher components={{ Button: SwitcherButton }} config={me.switcher} />
+      {me.switcher && <Switcher key={me.user.subject} config={me.switcher} />}
     </div>
   )
 }

@@ -76,6 +76,7 @@ const list = (body: { list: ListDetail }) => body.list
 
 export const api = {
   me: () => request<Me>('/api/me'),
+  applicationArtwork: () => request<Pick<AppSwitcherConfig, 'artwork'>>('/api/application-artwork'),
   lists: () => request<{ lists: ListSummary[] }>('/api/lists').then((body) => body.lists),
   list: (id: string) => request<{ list: ListDetail }>(`/api/lists/${id}`).then(list),
   create: (input: { name: string, settings?: Partial<ListSettings>, entries?: { lines: string[], include?: boolean }[] }) =>

@@ -90,6 +90,17 @@ function applicationLinks(value: unknown): ApplicationLink[] {
   return links
 }
 
+export async function fetchArtwork(config: ProviderConfig, urls: string[]): Promise<unknown> {
+  const path = '/api/reconciliation/application-artwork'
+  const response = await call(config, path, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: basic(config) },
+    body: JSON.stringify({ urls }),
+  })
+
+  return (await jsonBody(response, path)).artwork
+}
+
 export interface ProviderIdentity {
   apps: ApplicationLink[]
   sub: string
