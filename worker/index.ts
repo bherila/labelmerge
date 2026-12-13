@@ -1,5 +1,6 @@
 import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 
+import { applicationArtwork, applicationIcon } from './artwork'
 import { callback, login, logout } from './auth'
 import { type Env, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
@@ -7,21 +8,8 @@ import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
 import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
-import type { ApplicationLink } from './provider'
 import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
-
-declare const __SWITCHER_ARTWORK__: Record<string, { key: string, src?: string }>
-
-function switcherFor(providerUrl: string, applications: ApplicationLink[]) {
-  const manifest = typeof __SWITCHER_ARTWORK__ === 'undefined' ? {} : __SWITCHER_ARTWORK__
-  const artwork: typeof manifest = {}
-  for (const { url } of applications) {
-    const tile = manifest[url]
-    if (tile) artwork[url] = tile
-  }
-  return { providerUrl, applications, ...(Object.keys(artwork).length ? { artwork } : {}) }
-}
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID}))?)?$`)
@@ -40,15 +28,22 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const config = providerConfig(env)
   const method = request.method
 
-  if (path === '/api/me' && method === 'GET') {
+  const icon = /^\/api\/application-icons\/([a-f0-9]{64})\.png$/.exec(path)
+  if (method === 'GET' && config && icon) return applicationIcon(config, icon[1]!)
+
+  if ((path === '/api/me' || path === '/api/application-artwork') && method === 'GET') {
     const auth = await authenticate(request, env, config)
     if (auth.kind === 'unavailable') {
       return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
     }
+    if (path === '/api/application-artwork') {
+      if (!config || auth.kind !== 'user') return error(401, 'unauthenticated', 'Sign in to continue.')
+      return json({ artwork: await applicationArtwork(config, auth.session.apps ?? []) })
+    }
     const user = auth.kind === 'user' ? { subject: auth.session.sub, name: auth.session.name, email: auth.session.email } : null
 
     const switcher = auth.kind === 'user' && config
-      ? switcherFor(config.issuer, auth.session.apps ?? [])
+      ? { providerUrl: config.issuer, applications: auth.session.apps ?? [] }
       : undefined
 
     return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)

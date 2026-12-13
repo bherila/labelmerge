@@ -40,8 +40,6 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-        env:
-          SWITCHER_ARTWORK: ${{ secrets.SWITCHER_ARTWORK }}
       - name: Add the OAuth KV namespace id
         env:
           OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID }}

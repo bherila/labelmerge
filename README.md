@@ -71,6 +71,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | everything except below | static files from `dist/client` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
+| `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
 | `/.well-known/oauth-*`, `/oauth/register`, `/oauth/token` | [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): agent OAuth (RFC 8414 and 9728 discovery, dynamic and metadata-document clients, PKCE S256, RFC 8707 resource binding) |
 | `/oauth/authorize` | `worker/oauth.ts`: the site's own sign-in, then a consent page |
@@ -134,13 +135,14 @@ migrations, then `wrangler deploy`. It needs, in the `production` environment, t
 `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 and the zone's Workers Routes, edit) and
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
 
-For custom switcher icons, set the optional production environment secret
-`SWITCHER_ARTWORK` to a JSON array of objects. Each has a registry `key`, an
-absolute HTTPS launch `url` and a `png` containing base64 PNG bytes or `null`
-for a tinted window glyph. Use only artwork suitable for public static hosting.
-The Worker matches full launch URLs against the signed-in user's shortcuts.
-The mapping stays out of the browser bundle. Refresh the secret and redeploy
-when the registry changes. Without this setting, all tiles use the window glyph.
+For custom switcher icons, the identity provider can support
+`POST /api/reconciliation/application-artwork` with the application's existing
+client credentials. The Worker requests artwork only for launch URLs from the
+signed session. It can reuse individual registry entries for five minutes.
+The browser gets PNGs from this site. The Worker reads each public PNG from
+the configured issuer, checks its SHA-256 digest and size (up to 256 KiB), and
+serves it with immutable caching. Updated images get new URLs automatically.
+If artwork is unavailable the shortcuts still work with window glyphs.
 
 The KV namespace for agent OAuth is created once, with a credential that has Workers KV Storage
 edit (`wrangler kv namespace create labelmerge-oauth`), and its id goes in the repository variable

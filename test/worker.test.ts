@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { signInReturnPath } from '../src/lib/signIn'
@@ -130,20 +131,102 @@ async function signIn(): Promise<{ response: Response, cookie: string | undefine
   return { response, cookie: session ? `__Host-labelmerge_session=${session}` : undefined }
 }
 
-describe('sign-in', () => {
-  it('shows only matching artwork for a signed-in session without putting images in the cookie', async () => {
-    const url = 'https://notes.example.test/start'
-    const app = { key: 'client-label', name: 'Notes', url }
-    provider.identity.apps = [app, { ...app, key: 'other', url: url + '/other' }]
+describe('switcher artwork', () => {
+  const url = 'https://notes.example.test/start'
+  const app = { key: 'client-label', name: 'Notes', url }
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const digest = createHash('sha256').update(png).digest('hex')
+  const src = '/api/application-icons/' + digest + '.png'
+
+  it('looks up only signed-in destinations outside sign-in and /api/me, and limits reuse to matching URLs', async () => {
+    const alt = url + '/other'
+    provider.identity.apps = [app, { ...app, key: 'other', url: alt }]
     const { cookie } = await signIn()
-    const tile = { key: 'notes', src: '/assets/example.png' }
-    vi.stubGlobal('__SWITCHER_ARTWORK__', { [url]: tile, 'https://other.example.test/': { key: 'other' } })
-    const response = await call('/api/me', { cookie })
-    const me = await response.json() as { switcher: { artwork: unknown } }
-    expect(me.switcher.artwork).toEqual({ [url]: tile })
-    expect(await (await call('/api/me')).json()).toEqual({ signInAvailable: true, user: null })
+    await call('/api/me', { cookie })
+    expect(provider.calls).toEqual(['POST /oauth/token', 'GET /api/oauth/user'])
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ artwork: [
+      { url, key: 'notes', digest, ignored: 'ignored' },
+      { url: alt, key: 'other', digest: null },
+      { url: 'https://extra.example.test/', key: 'extra', digest },
+    ] }))
+    vi.stubGlobal('fetch', fetch)
+    const response = await call('/api/application-artwork?url=extra', { cookie })
+    expect(response.headers.get('Cache-Control')).toContain('no-store')
+    expect(await response.json()).toEqual({ artwork: { [url]: { key: 'notes', src }, [alt]: { key: 'other' } } })
+    expect(fetch).toHaveBeenCalledWith(ISSUER + '/api/reconciliation/application-artwork', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ urls: [url, alt] }), redirect: 'manual',
+      headers: expect.objectContaining({ Authorization: 'Basic ' + btoa('client-1:secret-1') }),
+    }))
+    const second = await sessionFor({ sub: 'other', apps: [app] })
+    expect(await (await call('/api/application-artwork', { cookie: second })).json()).toEqual({ artwork: { [url]: { key: 'notes', src } } })
+    expect((await call('/api/application-artwork')).status).toBe(401)
+    expect(await (await call('/api/application-artwork', { cookie: await sessionFor() })).json()).toEqual({ artwork: {} })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000)
+    try {
+      fetch.mockResolvedValueOnce(Response.json({ artwork: [{ url, key: 'notes', digest: null }] }))
+      const fresh = await sessionFor({ apps: [app] })
+      expect(await (await call('/api/application-artwork', { cookie: fresh })).json()).toEqual({ artwork: { [url]: { key: 'notes' } } })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 
+  it('refuses to look up a revoked session and treats unavailable or malformed artwork as optional', async () => {
+    provider.status = { contract_version: 1, active: false, recovery_epoch: 1 }
+    const apps = [{ ...app, url: 'https://not-found.example.test/' }]
+    const stale = await sessionFor({ apps, chk: 0 })
+    expect((await call('/api/application-artwork', { cookie: stale })).status).toBe(401)
+    expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
+    const cookie = await sessionFor({ apps })
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(
+      Response.json({ artwork: [null, { url: apps[0]!.url, key: 'notes', digest: 'invalid' }] }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    for (let i = 0; i < 2; i++) {
+      expect(await (await call('/api/application-artwork', { cookie })).json()).toEqual({ artwork: {} })
+    }
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('serves only verified immutable public PNG bytes without forwarding request or response credentials', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(png, { headers: { 'Content-Type': 'image/png', 'Set-Cookie': 'ignored' } }))
+    vi.stubGlobal('fetch', fetch)
+    const response = await call(src + '?ignored', { cookie: await sessionFor(), headers: { Authorization: 'ignored' } })
+    expect(fetch).toHaveBeenCalledWith(ISSUER + src, expect.objectContaining({
+      redirect: 'manual', headers: { Accept: 'image/png' },
+    }))
+    expect(response.headers.get('Set-Cookie')).toBeNull()
+    expect(response.headers.get('Cache-Control')).toContain('immutable')
+    expect(response.headers.get('Content-Type')).toBe('image/png')
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(png)
+    expect((await call('/api/application-icons/invalid.png')).status).toBe(404)
+    expect((await call(src, { method: 'POST' })).status).toBe(404)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects redirects, wrong type, corrupt and oversized images without caching errors', async () => {
+    const pngResponse = (bytes: Uint8Array<ArrayBuffer>) => new Response(bytes, { headers: { 'Content-Type': 'image/png' } })
+    const wrong = Buffer.from('wrong')
+    const large = Buffer.concat([png, Buffer.alloc(262144)])
+    const pathFor = (bytes: Uint8Array) => '/api/application-icons/' + createHash('sha256').update(bytes).digest('hex') + '.png'
+    for (const [path, upstream] of [
+      [src, Response.redirect('https://other.example.test/')],
+      [src, new Response(png, { headers: { 'Content-Type': 'text/html' } })],
+      [src, pngResponse(Buffer.concat([png, png]))],
+      [pathFor(wrong), pngResponse(wrong)],
+      [pathFor(large), pngResponse(large)],
+    ] as const) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream))
+      const response = await call(path)
+      expect(response.ok).toBe(false)
+      expect(response.headers.get('Cache-Control')).toContain('no-store')
+    }
+  })
+})
+
+describe('sign-in', () => {
   it('starts an authorization-code flow with S256 PKCE and a short-lived, host-only cookie', async () => {
     const response = await call('/auth/login')
     expect(response.status).toBe(303)
