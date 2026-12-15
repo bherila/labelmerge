@@ -13,10 +13,13 @@ import { fakeKV } from './kv'
 
 const APP = 'https://labels.example.test'
 const ISSUER = 'https://identity.example.test'
+const DISCOVERY = '/.well-known/oauth-authorization-server'
+const SINGLE = 'urn:auth-manager:acr:single'
 const SECRET = 'test-session-secret-that-is-long-enough-0123456789'
 
 interface ProviderState {
   status: Record<string, unknown> | 'down'
+  metadata: Response
   identity: Record<string, unknown>
   tombstones: { id: string, subject: string }[]
   acknowledged: string[]
@@ -44,7 +47,8 @@ beforeEach(() => {
   env = makeEnv()
   provider = {
     status: { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 },
-    identity: { sub: '42', name: 'Jane Doe', email: 'jane@example.test', email_verified: true, credential_version: 3, recovery_epoch: 1 },
+    metadata: new Response(null, { status: 404 }),
+    identity: { acr: SINGLE, amr: ['pwd'], sub: '42', name: 'Jane Doe', email: 'jane@example.test', email_verified: true, credential_version: 3, recovery_epoch: 1 },
     tombstones: [],
     acknowledged: [],
     calls: [],
@@ -54,6 +58,11 @@ beforeEach(() => {
     provider.calls.push(`${init.method ?? 'GET'} ${url.pathname}`)
     expect(url.origin).toBe(ISSUER)
     const headers = new Headers(init.headers)
+    if (url.pathname === DISCOVERY) {
+      expect(headers.has('Authorization')).toBe(false)
+      expect(init.redirect).toBe('manual')
+      return provider.metadata.clone()
+    }
     if (url.pathname === '/oauth/token') {
       const body = new URLSearchParams(init.body as URLSearchParams)
       expect(headers.get('Authorization')).toBe(`Basic ${btoa('client-1:secret-1')}`)
@@ -143,7 +152,7 @@ describe('switcher artwork', () => {
     provider.identity.apps = [app, { ...app, key: 'other', url: alt }]
     const { cookie } = await signIn()
     await call('/api/me', { cookie })
-    expect(provider.calls).toEqual(['POST /oauth/token', 'GET /api/oauth/user'])
+    expect(provider.calls).toEqual([`GET ${DISCOVERY}`, 'POST /oauth/token', 'GET /api/oauth/user'])
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ artwork: [
       { url, key: 'notes', digest, ignored: 'ignored' },
       { url: alt, key: 'other', digest: null },
@@ -344,13 +353,51 @@ describe('sign-in', () => {
     expect(cookiesFrom(response)['__Host-labelmerge_signin']).toBe('')
   })
 
-  it('accepts a callback without iss, as the provider sends none', async () => {
+  it.each([
+    ['a legacy profile without metadata', new Response(null, { status: 404 })],
+    ['an omitted capability', Response.json({ issuer: ISSUER })],
+    ['an explicit opt-out', Response.json({ issuer: ISSUER, authorization_response_iss_parameter_supported: false })],
+  ])('accepts a callback without iss for %s', async (_label, metadata) => {
+    provider.metadata = metadata
     const start = await call('/auth/login?return=/lists')
     const flow = cookiesFrom(start)['__Host-labelmerge_signin']
     const state = new URL(start.headers.get('Location')!).searchParams.get('state')!
     const response = await call(`/auth/callback?code=good&state=${state}`, { cookie: `__Host-labelmerge_signin=${flow}` })
     expect(response.headers.get('Location')).toBe('/lists')
     expect(cookiesFrom(response)['__Host-labelmerge_session']).toBeTruthy()
+  })
+
+  it.each([
+    ['a temporary failure', new Response(null, { status: 503 })],
+    ['a redirect', new Response(null, { status: 302 })],
+    ['invalid JSON', new Response('invalid')],
+    ['an absent issuer', Response.json({})],
+    ['a nonmatching issuer', Response.json({ issuer: ISSUER + '/' })],
+    ['a malformed capability', Response.json({ issuer: ISSUER, authorization_response_iss_parameter_supported: 'true' })],
+  ])('does not start sign-in when discovery returns %s', async (_label, metadata) => {
+    provider.metadata = metadata
+    const response = await call('/auth/login')
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Location')).toBeNull()
+    expect(cookiesFrom(response)['__Host-labelmerge_signin']).toBeUndefined()
+  })
+
+  it.each(['', '&iss=', '&iss=' + encodeURIComponent(ISSUER + '/'), '&iss=' + encodeURIComponent(ISSUER) + '&iss=' + encodeURIComponent(ISSUER)])(
+    'requires one exact callback issuer when advertised at sign-in start (%s)', async (suffix) => {
+      provider.metadata = Response.json({ issuer: ISSUER, authorization_response_iss_parameter_supported: true })
+      const start = await call('/auth/login')
+      const flow = cookiesFrom(start)['__Host-labelmerge_signin']
+      const state = new URL(start.headers.get('Location')!).searchParams.get('state')!
+      provider.metadata = new Response(null, { status: 404 })
+      const response = await call(`/auth/callback?code=good&state=${state}${suffix}`, { cookie: `__Host-labelmerge_signin=${flow}` })
+      expect(response.headers.get('Location')).toBe('/?signin=failed')
+      expect(provider.calls).toEqual([`GET ${DISCOVERY}`])
+    },
+  )
+
+  it('accepts one exact advertised callback issuer', async () => {
+    provider.metadata = Response.json({ issuer: ISSUER, authorization_response_iss_parameter_supported: true })
+    expect((await signIn()).cookie).toBeDefined()
   })
 
   it('refuses a callback without the browser\'s sign-in cookie', async () => {
@@ -875,6 +922,53 @@ describe('agent access (OAuth and MCP)', () => {
     const anonymous = await call('/api/v1/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     expect(anonymous.status).toBe(401)
     expect(anonymous.headers.get('WWW-Authenticate')).toContain(`resource_metadata="${APP}/.well-known/oauth-protected-resource/api/v1/mcp"`)
+  })
+
+  it.each([
+    ['password', SINGLE, ['pwd']],
+    ['federated sign-in', SINGLE, ['fed']],
+    ['passkey', SINGLE, ['swk']],
+    ['verified passkey', 'urn:auth-manager:acr:phishing-resistant', ['hwk']],
+    ['multi-factor sign-in', 'urn:auth-manager:acr:mfa', ['pwd', 'otp', 'mfa']],
+  ])('allows a connection after %s', async (_label, acr, amr) => {
+    Object.assign(provider.identity, { acr, amr })
+    expect((await connect(['lists:read'])).accessToken).toBeTruthy()
+  })
+
+  it.each([
+    ['an email code alone', SINGLE, ['otp']],
+    ['a missing level', undefined, ['pwd']],
+    ['missing methods', SINGLE, undefined],
+    ['empty methods', SINGLE, []],
+    ['a malformed method list', SINGLE, 'pwd'],
+    ['an unknown level', 'unknown', ['pwd']],
+    ['a contradictory level', 'urn:auth-manager:acr:mfa', ['otp']],
+  ])('keeps website access but withholds new grants for %s', async (_label, acr, amr) => {
+    const clientId = await registerClient()
+    const verifier = 'v'.repeat(64)
+    const prior = await signIn()
+    const consent = await consentFor(prior.cookie!, clientId, verifier)
+    expect(consent.handle).toBeTruthy()
+    Object.assign(provider.identity, { acr, amr })
+    const { cookie } = await signIn()
+    expect(cookie).toBeDefined()
+    expect((await call('/api/lists', { cookie })).status).toBe(200)
+    const denied = await consentFor(cookie!, clientId, verifier)
+    expect(denied.response.status).toBe(403)
+    expect(denied.handle).toBeUndefined()
+    // The website sign-in may have changed between opening the consent page and submitting it.
+    const response = await call('/oauth/authorize', {
+      method: 'POST', cookie: consent.cookie.replace(prior.cookie!, cookie!),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ handle: consent.handle, decision: 'approve' }).toString(),
+    })
+    expect(response.status).toBe(403)
+    expect(response.headers.get('Location')).toBeNull()
+  })
+
+  it('requires a new sign-in before a legacy website session can start a connection', async () => {
+    const consent = await consentFor(await sessionFor(), await registerClient(), 'v'.repeat(64))
+    expect(consent.response.status).toBe(403)
   })
 
   it('sends people to sign in first, then asks for consent naming the app, where access goes and each permission', async () => {

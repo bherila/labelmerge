@@ -34,6 +34,21 @@ function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
 }
 
+/** A legacy identity profile has no metadata route. A failed discovery is not an opt-out. */
+export async function requiresResponseIssuer(config: ProviderConfig): Promise<boolean> {
+  const path = '/.well-known/oauth-authorization-server'
+  const response = await call(config, path, { headers: { Accept: 'application/json' } })
+  if (response.status === 404) return false
+  if (response.status !== 200) throw new ProviderError('Provider discovery failed')
+  const metadata = await jsonBody(response, path)
+  const advertised = metadata.authorization_response_iss_parameter_supported
+  if (metadata.issuer !== config.issuer || (advertised !== undefined && typeof advertised !== 'boolean')) {
+    throw new ProviderError('Invalid provider metadata')
+  }
+
+  return advertised === true
+}
+
 export function authorizeUrl(config: ProviderConfig, state: string, challenge: string): string {
   const url = new URL('/oauth/authorize', config.issuer)
   url.search = new URLSearchParams({
@@ -101,7 +116,25 @@ export async function fetchArtwork(config: ProviderConfig, urls: string[]): Prom
   return (await jsonBody(response, path)).artwork
 }
 
+// Only recognised combinations can authorize a new assistant connection. Missing or
+// unfamiliar evidence still allows website sign-in, including email-only recovery.
+function allowsAgentGrant(acr: unknown, amr: unknown): boolean {
+  if (!Array.isArray(amr) || !amr.every((method) => typeof method === 'string')) return false
+  const passkey = amr.length === 1 && (amr[0] === 'hwk' || amr[0] === 'swk')
+  switch (acr) {
+    case 'urn:auth-manager:acr:single':
+      return passkey || (amr.length === 1 && (amr[0] === 'pwd' || amr[0] === 'fed'))
+    case 'urn:auth-manager:acr:phishing-resistant':
+      return passkey
+    case 'urn:auth-manager:acr:mfa':
+      return amr.includes('pwd') && amr.includes('otp')
+    default:
+      return false
+  }
+}
+
 export interface ProviderIdentity {
+  canGrant: boolean
   apps: ApplicationLink[]
   sub: string
   name: string
@@ -132,6 +165,7 @@ export async function fetchIdentity(config: ProviderConfig, accessToken: string)
     email: typeof body.email === 'string' ? body.email.slice(0, 320) : '',
     emailVerified: body.email_verified === true,
     apps: applicationLinks(body.apps),
+    canGrant: allowsAgentGrant(body.acr, body.amr),
     credentialVersion,
     recoveryEpoch,
   }

@@ -16,6 +16,8 @@ export const STATUS_FRESHNESS_SECONDS = 5 * 60
  * password reset, disablement or deletion at the provider ends it at the next status check.
  */
 export interface Session {
+  /** Derived from the original sign-in. Older sessions remain website-only. */
+  canGrant?: boolean
   /** Optional navigation snapshot. Sessions issued before the switcher have none. */
   apps?: ApplicationLink[]
   sub: string
@@ -58,6 +60,7 @@ export function newSession(identity: ProviderIdentity): Session {
     name: identity.name,
     email: identity.email,
     ev: identity.emailVerified,
+    canGrant: identity.canGrant,
     cv: identity.credentialVersion,
     re: identity.recoveryEpoch,
     iat: issued,

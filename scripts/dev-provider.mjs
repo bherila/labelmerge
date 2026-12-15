@@ -31,7 +31,7 @@ const basicOk = (req) => req.headers.authorization === `Basic ${Buffer.from(`${C
 const escape = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const identity = (sub) => {
   const person = PEOPLE[sub]
-  return { sub, name: person.name, email: person.email, ...(person.unverified ? {} : { email_verified: true }), credential_version: 1, recovery_epoch: 1, apps: [] }
+  return { sub, name: person.name, email: person.email, ...(person.unverified ? {} : { email_verified: true }), credential_version: 1, recovery_epoch: 1, acr: 'urn:auth-manager:acr:single', amr: ['pwd'], apps: [] }
 }
 
 createServer(async (req, res) => {
