@@ -2,7 +2,7 @@ import { randomToken, safeEqual, seal, sha256base64url, unseal } from './crypto'
 import { type Env, providerConfig, sessionSecret } from './env'
 import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
 import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity } from './provider'
-import { SESSION_COOKIE, newSession, sessionCookie } from './session'
+import { SESSION_COOKIE, STATUS_COOKIE, newSession, sessionCookie } from './session'
 import { claimShares } from './members'
 import { rememberPerson } from './store'
 
@@ -107,5 +107,5 @@ export function logout(request: Request): Response {
     return error(403, 'cross_origin', 'Cross-site request refused.')
   }
 
-  return redirect('/', [clearCookie(SESSION_COOKIE)])
+  return redirect('/', [clearCookie(SESSION_COOKIE), clearCookie(STATUS_COOKIE)])
 }
