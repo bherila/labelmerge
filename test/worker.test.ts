@@ -173,11 +173,64 @@ describe('switcher artwork', () => {
     }
   })
 
+  it('shares a status check with cached artwork and other reads, but never with writes', async () => {
+    const launch = url + '/cached'
+    const stale = await sessionFor({ apps: [{ ...app, url: launch }], chk: 0 })
+    const fetch = vi.mocked(globalThis.fetch)
+    fetch.mockResolvedValueOnce(Response.json(provider.status)).mockResolvedValueOnce(
+      Response.json({ artwork: [{ url: launch, key: 'notes', digest: null }] }),
+    )
+
+    const first = await call('/api/application-artwork', { cookie: stale })
+    const tile = { artwork: { [launch]: { key: 'notes' } } }
+    expect(await first.json()).toEqual(tile)
+    expect(first.headers.getSetCookie()).toEqual([
+      expect.stringMatching(/^__Host-labelmerge_status=.+; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/),
+    ])
+    const cookie = stale + '; __Host-labelmerge_status=' + cookiesFrom(first)['__Host-labelmerge_status']
+    const next = await call('/api/application-artwork', { cookie })
+    expect(await next.json()).toEqual(tile)
+    expect(next.headers.getSetCookie()).toEqual([])
+    expect((await call('/api/me', { cookie })).status).toBe(200)
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    provider.status = { contract_version: 1, active: false, recovery_epoch: 1 }
+    expect((await call('/api/lists', { method: 'POST', cookie })).status).toBe(401)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not restore a session when artwork arrives after sign-out', async () => {
+    const launch = url + '/delayed'
+    const cookie = await sessionFor({ apps: [{ ...app, url: launch }], chk: 0 })
+    let markStarted!: () => void
+    let finish!: (response: Response) => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const delayed = new Promise<Response>(resolve => { finish = resolve })
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(Response.json(provider.status)).mockImplementationOnce(() => {
+      markStarted()
+      return delayed
+    })
+    const pending = call('/api/application-artwork', { cookie })
+    await started
+    const signedOut = await call('/auth/logout', { method: 'POST', cookie })
+    finish(Response.json({ artwork: [{ url: launch, key: 'notes', digest: null }] }))
+    const response = await pending
+    expect(response.status).toBe(200)
+    const jar = { ...cookiesFrom(signedOut), ...cookiesFrom(response) }
+    expect(jar['__Host-labelmerge_session']).toBe('')
+    expect(jar['__Host-labelmerge_status']).toBeTruthy()
+    const after = Object.entries(jar).map(([name, value]) => name + '=' + value).join('; ')
+    expect((await call('/api/application-artwork', { cookie: after })).status).toBe(401)
+    expect(await (await call('/api/me', { cookie: after })).json()).toMatchObject({ user: null })
+  })
+
   it('refuses to look up a revoked session and treats unavailable or malformed artwork as optional', async () => {
     provider.status = { contract_version: 1, active: false, recovery_epoch: 1 }
     const apps = [{ ...app, url: 'https://not-found.example.test/' }]
     const stale = await sessionFor({ apps, chk: 0 })
-    expect((await call('/api/application-artwork', { cookie: stale })).status).toBe(401)
+    const revoked = await call('/api/application-artwork', { cookie: stale })
+    expect(revoked.status).toBe(401)
+    expect(cookiesFrom(revoked)['__Host-labelmerge_session']).toBe('')
     expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
     const cookie = await sessionFor({ apps })
     const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(
@@ -327,6 +380,7 @@ describe('sign-in', () => {
     expect((await call('/auth/logout', { method: 'POST', cookie, headers: { Origin: 'https://evil.test' } })).status).toBe(403)
     const response = await call('/auth/logout', { method: 'POST', cookie })
     expect(cookiesFrom(response)['__Host-labelmerge_session']).toBe('')
+    expect(cookiesFrom(response)['__Host-labelmerge_status']).toBe('')
   })
 
   it('offers no sign-in when it is not configured', async () => {
@@ -342,10 +396,30 @@ describe('provider status', () => {
     expect(provider.calls).toEqual([])
   })
 
-  it('asks again once the answer is stale and refreshes the cookie', async () => {
+  it('only accepts the signed status timestamp for the same session during its freshness window', async () => {
+    const cookie = await sessionFor({ chk: 0 })
+    const response = await call('/api/me', { cookie })
+    const status = cookiesFrom(response)['__Host-labelmerge_status']
+    expect(status).toBeTruthy()
+    const proof = '; __Host-labelmerge_status=' + status
+    provider.status = 'down'
+    const other = await sessionFor({ chk: 0, cv: 2 })
+    expect((await call('/api/me', { cookie: other + proof })).status).toBe(503)
+    expect((await call('/api/me', { cookie: cookie + proof + 'x' })).status).toBe(503)
+    expect((await call('/api/me', { cookie: cookie + proof })).status).toBe(200)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + STATUS_FRESHNESS_SECONDS * 1000)
+    try {
+      expect((await call('/api/me', { cookie: cookie + proof })).status).toBe(503)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('asks again once the answer is stale and refreshes only the status cookie', async () => {
     const response = await call('/api/me', { cookie: await sessionFor({ chk: Math.floor(Date.now() / 1000) - STATUS_FRESHNESS_SECONDS }) })
     expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
-    expect(cookiesFrom(response)['__Host-labelmerge_session']).toBeTruthy()
+    expect(cookiesFrom(response)['__Host-labelmerge_session']).toBeUndefined()
+    expect(cookiesFrom(response)['__Host-labelmerge_status']).toBeTruthy()
   })
 
   it.each([

@@ -37,8 +37,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
       return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
     }
     if (path === '/api/application-artwork') {
-      if (!config || auth.kind !== 'user') return error(401, 'unauthenticated', 'Sign in to continue.')
-      return json({ artwork: await applicationArtwork(config, auth.session.apps ?? []) })
+      if (!config || auth.kind !== 'user') {
+        return withCookie(error(401, 'unauthenticated', 'Sign in to continue.'), auth.setCookie)
+      }
+      return withCookie(json({ artwork: await applicationArtwork(config, auth.session.apps ?? []) }), auth.setCookie)
     }
     const user = auth.kind === 'user' ? { subject: auth.session.sub, name: auth.session.name, email: auth.session.email } : null
 

@@ -4,6 +4,7 @@ import { clearCookie, cookie, readCookie } from './http'
 import { type ApplicationLink, type ProviderIdentity, identityStatus } from './provider'
 
 export const SESSION_COOKIE = '__Host-labelmerge_session'
+export const STATUS_COOKIE = '__Host-labelmerge_status'
 const PURPOSE = 'session.v1'
 const SESSION_LIFETIME_SECONDS = 14 * 24 * 60 * 60
 /** How long a provider status answer is trusted before it is asked again (the provider's ceiling). */
@@ -26,7 +27,7 @@ export interface Session {
   re: number
   iat: number
   exp: number
-  /** When the provider last confirmed this subject, in epoch seconds. */
+  /** Initial confirmation in epoch seconds. Later checks use a separate status cookie. */
   chk: number
 }
 
@@ -78,13 +79,6 @@ export function newSession(identity: ProviderIdentity): Session {
   return session
 }
 
-export async function readSession(request: Request, env: Env): Promise<Session | null> {
-  const secret = sessionSecret(env)
-  const value = secret ? await unseal(secret, PURPOSE, readCookie(request, SESSION_COOKIE)) : null
-
-  return isSession(value) && value.exp > now() ? value : null
-}
-
 export type Authenticated =
   | { kind: 'user', session: Session, setCookie: string | null }
   | { kind: 'anonymous', setCookie: string | null }
@@ -97,15 +91,25 @@ export type Authenticated =
  * is `unavailable`: an outage never stretches how long an old answer is trusted.
  */
 export async function authenticate(request: Request, env: Env, config: ProviderConfig | null, fresh = false): Promise<Authenticated> {
-  const present = readCookie(request, SESSION_COOKIE) !== undefined
-  const session = config ? await readSession(request, env) : null
-  if (!session || !config) {
-    return { kind: 'anonymous', setCookie: present ? clearCookie(SESSION_COOKIE) : null }
+  const signed = readCookie(request, SESSION_COOKIE)
+  const secret = sessionSecret(env)
+  const session = config && secret && signed ? await unseal(secret, PURPOSE, signed) : null
+  const checkedAt = now()
+  if (!config || !secret || !signed || !isSession(session) || session.exp <= checkedAt) {
+    return { kind: 'anonymous', setCookie: signed !== undefined ? clearCookie(SESSION_COOKIE) : null }
   }
 
-  const checkedAt = now()
-  if (!fresh && checkedAt - session.chk < STATUS_FRESHNESS_SECONDS) {
-    return { kind: 'user', session, setCookie: null }
+  // A delayed response must never sign a browser back in after logout. Only the callback
+  // issues a session. Bind the timestamp's MAC to this exact session without copying its data.
+  const statusPurpose = 'status.v1.' + signed
+  if (!fresh) {
+    if (checkedAt - session.chk < STATUS_FRESHNESS_SECONDS) {
+      return { kind: 'user', session, setCookie: null }
+    }
+    const last = await unseal(secret, statusPurpose, readCookie(request, STATUS_COOKIE))
+    if (typeof last === 'number' && last <= checkedAt && checkedAt - last < STATUS_FRESHNESS_SECONDS) {
+      return { kind: 'user', session, setCookie: null }
+    }
   }
 
   let status
@@ -121,7 +125,8 @@ export async function authenticate(request: Request, env: Env, config: ProviderC
     return { kind: 'anonymous', setCookie: clearCookie(SESSION_COOKIE) }
   }
 
-  const refreshed = { ...session, chk: checkedAt }
+  const stamp = await seal(secret, statusPurpose, checkedAt)
+  const ttl = Math.min(STATUS_FRESHNESS_SECONDS, session.exp - checkedAt)
 
-  return { kind: 'user', session: refreshed, setCookie: await sessionCookie(env, refreshed) }
+  return { kind: 'user', session, setCookie: cookie(STATUS_COOKIE, stamp, ttl) }
 }
