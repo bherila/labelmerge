@@ -88,6 +88,11 @@ different addresses merge, while a stale edit to the same address is refused wit
 list. Writes are compare-and-swap on the list's version, and the operations are kept in
 `list_changes` with a full copy of the entries every 20 versions.
 
+At sign-in the Worker reads the identity provider's OAuth authorization server metadata.
+The callback must include the exact issuer when the provider advertises RFC 9207.
+A 404 supports older providers without metadata. Other discovery failures pause sign-in.
+When supplied, the issuer must always match.
+
 The signed session cookie carries the provider subject, credential generation and recovery
 epoch. The Worker checks the account with the provider every five minutes on reads and
 before every write. A disabled, reset, deleted or rolled-back identity ends the session.
@@ -102,6 +107,11 @@ Agent access is OAuth served by this Worker; the identity provider only signs pe
 codes, tokens and registered clients live in Workers KV (`OAUTH_KV`), hashed by the library. KV
 writes are limited on the free plan, so access tokens last four hours, a connection ends after 30
 idle days, and registration and token requests are rate-limited per address (`OAUTH_LIMIT`).
+Opening and approving consent both require a website sign-in with a recognized password,
+passkey, federated or multi-factor authentication context (`acr` and `amr`). Email code alone
+and older sessions without this evidence can still use the website. Sign in again with an
+eligible method to connect an assistant. Existing connections keep their refresh policy.
+
 Approving a connection re-checks the person with the provider, as does every token refresh;
 a person the provider no longer vouches for loses the connection. Every MCP request also checks
 that the person still has a record here, so a deletion takes effect at once rather than after

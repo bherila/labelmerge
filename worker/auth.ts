@@ -1,7 +1,7 @@
 import { randomToken, safeEqual, seal, sha256base64url, unseal } from './crypto'
 import { type Env, providerConfig, sessionSecret } from './env'
 import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
-import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity } from './provider'
+import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity, requiresResponseIssuer } from './provider'
 import { SESSION_COOKIE, STATUS_COOKIE, newSession, sessionCookie } from './session'
 import { claimShares } from './members'
 import { rememberPerson } from './store'
@@ -11,6 +11,8 @@ const FLOW_PURPOSE = 'signin.v1'
 const FLOW_LIFETIME_SECONDS = 10 * 60
 
 interface Flow {
+  issuer: string
+  requireIss: boolean
   state: string
   verifier: string
   ret: string
@@ -19,7 +21,8 @@ interface Flow {
 
 function isFlow(value: unknown): value is Flow {
   const f = value as Partial<Flow> | null
-  return typeof f === 'object' && f !== null && typeof f.state === 'string' && typeof f.verifier === 'string' && typeof f.ret === 'string' && typeof f.iat === 'number'
+  return typeof f === 'object' && f !== null && typeof f.issuer === 'string' && typeof f.requireIss === 'boolean'
+    && typeof f.state === 'string' && typeof f.verifier === 'string' && typeof f.ret === 'string' && typeof f.iat === 'number'
 }
 
 function backWith(problem: string, cookies: string[] = []): Response {
@@ -34,7 +37,17 @@ export async function login(request: Request, env: Env): Promise<Response> {
     return error(503, 'sign_in_unavailable', 'Sign-in is not configured on this site.')
   }
 
+  let requireIss: boolean
+  try {
+    requireIss = await requiresResponseIssuer(config)
+  } catch (cause) {
+    if (!(cause instanceof ProviderError)) throw cause
+    return error(503, 'sign_in_unavailable', 'Sign-in is temporarily unavailable. Please try again later.')
+  }
+
   const flow: Flow = {
+    issuer: config.issuer,
+    requireIss,
     state: randomToken(),
     verifier: randomToken(48),
     ret: safeReturnPath(new URL(request.url).searchParams.get('return')),
@@ -66,11 +79,9 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   if (!safeEqual(params.get('state') ?? '', flow.state)) {
     return backWith('failed', [clear])
   }
-  // RFC 9207: an `iss` that is present must be this provider. The provider does not send one
-  // (it does not advertise support), so a missing `iss` is accepted; with a single provider
-  // there is no other server a response could be mixed up with.
-  const iss = params.get('iss')
-  if (iss !== null && iss !== config.issuer) {
+  // RFC 9207 applies to successful and error responses. Use the policy from this flow.
+  const issuers = params.getAll('iss')
+  if (flow.issuer !== config.issuer || (issuers.length === 0 ? flow.requireIss : issuers.length !== 1 || issuers[0] !== flow.issuer)) {
     return backWith('failed', [clear])
   }
   if (params.has('error')) {
