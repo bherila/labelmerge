@@ -88,10 +88,13 @@ different addresses merge, while a stale edit to the same address is refused wit
 list. Writes are compare-and-swap on the list's version, and the operations are kept in
 `list_changes` with a full copy of the entries every 20 versions.
 
-Sessions are stateless: the cookie carries the provider subject, its credential generation and
-recovery epoch, and is HMAC-signed. The Worker re-asks the provider whether the person is still
-active at most every five minutes, and always before a write; a disabled, reset, deleted or
-rolled-back identity ends the session. The provider's name and email for each person who
+The signed session cookie carries the provider subject, credential generation and recovery
+epoch. The Worker checks the account with the provider every five minutes on reads and
+before every write. A disabled, reset, deleted or rolled-back identity ends the session.
+A successful check sets a short-lived signed timestamp cookie bound to that session.
+Even if the response arrives after sign-out, the timestamp alone cannot sign anyone in.
+
+The provider's name and email for each person who
 signs in are kept (table `people`) to show who owns and changed a list, and are deleted with
 the person.
 
