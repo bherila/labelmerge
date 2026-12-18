@@ -4,7 +4,7 @@ import { applicationArtwork, applicationIcon } from './artwork'
 import { callback, login, logout } from './auth'
 import { type Env, invitationConfig, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
-import { authorityResponse, revokeUnshared } from './invitations'
+import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
@@ -105,10 +105,11 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   } else if (id && !action && method === 'PATCH') {
     response = await lists.update(env.DB, subject, id, await readJson(request))
   } else if (id && !action && method === 'DELETE') {
+    const waiting = await pendingAddresses(env.DB, id)
     response = await lists.destroy(env.DB, subject, id)
     if (response.ok) {
       // Its pending shares went with it; so do invitations nobody else is waiting on.
-      await revokeUnshared(env.DB, invitations, subject)
+      await revokeUnshared(env.DB, invitations, subject, waiting)
     }
   } else {
     response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')

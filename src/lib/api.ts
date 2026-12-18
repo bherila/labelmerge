@@ -55,7 +55,10 @@ export interface Member {
 export interface InviteAuthority {
   /** labelmerge is set up to send invitations at all. */
   available: boolean
+  /** May send a new invitation. */
   allowed: boolean
+  /** May resend one already sent, which spends no allowance. */
+  canResend: boolean
   /** Invitations left, or null when unlimited. */
   remaining: number | null
   expiresAt: string | null

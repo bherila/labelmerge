@@ -913,7 +913,7 @@ describe('invitations', () => {
 
   it('invites a new address as the owner, with a signed actor assertion, and shows the link to the owner only', async () => {
     enable()
-    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toEqual({ available: true, allowed: true, remaining: 2, expiresAt: null, reason: null })
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toEqual({ available: true, allowed: true, canResend: true, remaining: 2, expiresAt: null, reason: null })
 
     const list = await createList(await owner())
     const shared = await shareWith(list.id, ' New@Example.TEST ')
@@ -944,8 +944,9 @@ describe('invitations', () => {
     expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, reason: 'not_permitted' })
     expect(await (await shareWith(list.id, 'b@example.test')).json()).toMatchObject({ invitation: { error: 'invite_not_permitted' } })
 
-    provider.invitations.authority = { in_force: true, allowed: true, error: null, allowance: { remaining: 0, expires_at: null } }
-    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, reason: 'allowance_spent' })
+    provider.invitations.authority = { in_force: true, allowed: false, error: 'invite_allowance_spent', allowance: { remaining: 0, expires_at: null } }
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, canResend: true, reason: 'allowance_spent' })
+    expect(await (await shareWith(list.id, 'c@example.test')).json()).toMatchObject({ invitation: { error: 'invite_allowance_spent' } })
     expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toEqual([])
     expect(await rows()).toEqual([])
   })
@@ -993,6 +994,44 @@ describe('invitations', () => {
     await call('/api/lists', { cookie: await as('a') })
     await env.DB.prepare("UPDATE list_members SET subject = 'a'").run()
     expect(await (await resend()).json()).toMatchObject({ error: 'already_joined' })
+  })
+
+  it('still resends an invitation once the allowance is spent, since a resend spends none', async () => {
+    enable()
+    const list = await createList(await owner())
+    const { members } = await (await shareWith(list.id, 'a@example.test')).json() as Change
+    provider.invitations.authority = { in_force: true, allowed: false, error: 'invite_allowance_spent', allowance: { remaining: 0, expires_at: null } }
+    const resend = async () => call(`/api/lists/${list.id}/members/${members[0]!.id}/invitation`, { method: 'POST', cookie: await owner(), body: '{}' })
+    expect(await (await resend()).json()).toMatchObject({ invitation: { link: expect.stringContaining('/invitations/secret-1-') } })
+
+    // Once the provider no longer holds it, a new one would spend an invitation: refused.
+    provider.invitations.issued.get(1)!.status = 'revoked'
+    const refused = await resend()
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ error: 'invite_allowance_spent' })
+    expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toHaveLength(1)
+
+    // Without permission to invite at all, not even a resend.
+    provider.invitations.issued.get(1)!.status = 'pending'
+    provider.invitations.authority = { in_force: true, allowed: false, error: 'invite_not_permitted', allowance: null }
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, canResend: false, reason: 'not_permitted' })
+    expect(await (await resend()).json()).toMatchObject({ error: 'invite_not_permitted' })
+  })
+
+  it('revokes another owner\'s invitation when the deleted list was the last one waiting for that address', async () => {
+    enable()
+    const mine = await createList(await owner())
+    const { members } = await (await shareWith(mine.id, 'a@example.test')).json() as Change
+    const theirs = await createList(await as('7'))
+    expect((await call(`/api/lists/${theirs.id}/members`, { method: 'POST', cookie: await as('7'), body: JSON.stringify({ email: 'a@example.test' }) })).status).toBe(201)
+
+    await call(`/api/lists/${mine.id}/members/${members[0]!.id}`, { method: 'DELETE', cookie: await owner() })
+    expect(provider.invitations.issued.get(1)?.status).toBe('pending')
+
+    expect((await call(`/api/lists/${theirs.id}`, { method: 'DELETE', cookie: await as('7') })).status).toBe(204)
+    expect(provider.invitations.issued.get(1)?.status).toBe('revoked')
+    expect(provider.invitations.calls.at(-1)).toMatchObject({ path: '/api/application-invitations/1/revoke', sub: '7' })
+    expect(await rows()).toEqual([])
   })
 
   it('forgets the invitation once the invited address signs in and claims its shares', async () => {

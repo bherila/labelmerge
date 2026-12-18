@@ -164,7 +164,7 @@ export function Sharing({ list }: { list: ListDetail }) {
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
-                    {member.pending && canInvite && (
+                    {member.pending && (member.invitation ? authority?.canResend === true : canInvite) && (
                       <button
                         type="button"
                         className={smallButton}

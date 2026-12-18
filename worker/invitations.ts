@@ -28,7 +28,13 @@ export class InvitationError extends Error {
 export interface Authority {
   /** The provider's access list has invite rules. Without them labelmerge sends no invitations. */
   inForce: boolean
+  /** May send a new invitation now. */
   allowed: boolean
+  /**
+   * May resend one already sent: the access list lets them invite, even with no allowance left,
+   * since a resend spends none.
+   */
+  mayResend: boolean
   /** Null when the inviter's invitations are not limited. */
   allowance: { remaining: number, expiresAt: string | null } | null
 }
@@ -190,10 +196,12 @@ export async function authority(config: InvitationConfig, subject: string): Prom
     throw refusal(status, body)
   }
   const allowance = answer.allowance as Record<string, unknown> | null | undefined
+  const allowed = answer.allowed === true
 
   return {
     inForce: answer.in_force === true,
-    allowed: answer.allowed === true,
+    allowed,
+    mayResend: allowed || answer.error === 'invite_allowance_spent' || answer.error === 'invite_allowance_expired',
     allowance: allowance && typeof allowance.remaining === 'number'
       ? { remaining: allowance.remaining, expiresAt: typeof allowance.expires_at === 'string' ? allowance.expires_at : null }
       : null,
@@ -241,11 +249,18 @@ export async function invite(db: D1Database, config: InvitationConfig, subject: 
   if (!rules.inForce) {
     throw new InvitationError(403, 'invitations_not_enabled', 'Inviting new people to labelmerge is not turned on.')
   }
-  if (!rules.allowed) {
+  if (!rules.mayResend) {
     throw new InvitationError(403, 'invite_not_permitted', REFUSALS.invite_not_permitted!.message)
   }
   const existing = await db.prepare('SELECT provider_id FROM invitations WHERE email = ?').bind(email).first<{ provider_id: number }>()
-  const result = (existing ? await resend(config, subject, existing.provider_id) : null) ?? await create(config, subject, email)
+  let result = existing ? await resend(config, subject, existing.provider_id) : null
+  if (!result) {
+    // A new invitation spends one; the provider refuses it too, but says so before any call.
+    if (!rules.allowed) {
+      throw refusal(403, { error: rules.mayResend ? 'invite_allowance_spent' : 'invite_not_permitted' })
+    }
+    result = await create(config, subject, email)
+  }
   await db
     .prepare(`INSERT INTO invitations (email, provider_id, invited_by, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5)
       ON CONFLICT (email) DO UPDATE SET provider_id = ?2, invited_by = ?3, created_at = ?4, expires_at = ?5`)
@@ -255,21 +270,29 @@ export async function invite(db: D1Database, config: InvitationConfig, subject: 
   return result
 }
 
+/** The addresses a list is still waiting on, read before the list or a share goes. */
+export async function pendingAddresses(db: D1Database, listId: string): Promise<string[]> {
+  const { results } = await db.prepare('SELECT email FROM list_members WHERE list_id = ? AND subject IS NULL').bind(listId).all<{ email: string }>()
+
+  return results.map((row) => row.email)
+}
+
 /**
  * Revoke invitations whose address no list still has a pending share for, so a share removed by
- * mistake does not leave a working sign-up link: the one to `email`, whoever sent it, and this
- * person's own. Best effort, a few at a time: one that fails stays recorded and simply expires at
- * the provider.
+ * mistake does not leave a working sign-up link: those to `emails` (the shares just removed),
+ * whoever sent them, first, then this person's own. Best effort, a few at a time: one that fails
+ * stays recorded and simply expires at the provider.
  */
-export async function revokeUnshared(db: D1Database, config: InvitationConfig | null, subject: string, email: string | null = null): Promise<void> {
+export async function revokeUnshared(db: D1Database, config: InvitationConfig | null, subject: string, emails: string[] = []): Promise<void> {
   if (!config) {
     return
   }
   const { results } = await db
-    .prepare(`SELECT email, provider_id FROM invitations i WHERE (invited_by = ?1 OR email = ?2)
-      AND NOT EXISTS (SELECT 1 FROM list_members m WHERE m.email = i.email AND m.subject IS NULL)
-      ORDER BY email = ?2 DESC LIMIT ?3`)
-    .bind(subject, email ?? '', MAX_REVOCATIONS_PER_REQUEST)
+    .prepare(`SELECT email, provider_id FROM invitations i
+      WHERE (invited_by = ?1 OR email IN (SELECT value FROM json_each(?2)))
+        AND NOT EXISTS (SELECT 1 FROM list_members m WHERE m.email = i.email AND m.subject IS NULL)
+      ORDER BY email IN (SELECT value FROM json_each(?2)) DESC LIMIT ?3`)
+    .bind(subject, JSON.stringify(emails), MAX_REVOCATIONS_PER_REQUEST)
     .all<{ email: string, provider_id: number }>()
   for (const row of results) {
     try {
@@ -297,24 +320,25 @@ export function invitationErrorResponse(cause: InvitationError): Response {
 /** GET /api/invitations: whether this person may invite, for the sharing panel. */
 export async function authorityResponse(config: InvitationConfig | null, subject: string): Promise<Response> {
   if (!config) {
-    return json({ available: false, allowed: false, remaining: null, expiresAt: null, reason: null })
+    return json({ available: false, allowed: false, canResend: false, remaining: null, expiresAt: null, reason: null })
   }
   try {
     const answer = await authority(config, subject)
     // labelmerge has no invite rule of its own: without rules on the provider's access list,
     // nobody invites. The operator turns inviting on by giving people `invite` there.
-    const allowed = answer.inForce && answer.allowed && (answer.allowance === null || answer.allowance.remaining > 0)
+    const allowed = answer.inForce && answer.allowed
 
     return json({
       available: true,
       allowed,
+      canResend: answer.inForce && answer.mayResend,
       remaining: answer.allowance?.remaining ?? null,
       expiresAt: answer.allowance?.expiresAt ?? null,
-      reason: !answer.inForce ? 'not_enabled' : !answer.allowed ? 'not_permitted' : allowed ? null : 'allowance_spent',
+      reason: !answer.inForce ? 'not_enabled' : allowed ? null : answer.mayResend ? 'allowance_spent' : 'not_permitted',
     })
   } catch (cause) {
     if (cause instanceof InvitationError) {
-      return json({ available: true, allowed: false, remaining: null, expiresAt: null, reason: 'unavailable' })
+      return json({ available: true, allowed: false, canResend: false, remaining: null, expiresAt: null, reason: 'unavailable' })
     }
     throw cause
   }

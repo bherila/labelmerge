@@ -201,7 +201,7 @@ export async function remove(db: D1Database, subject: string, id: string, member
   if (found.role !== 'owner') {
     return new Response(null, { status: 204 })
   }
-  await revokeUnshared(db, invitations, subject, removed?.email)
+  await revokeUnshared(db, invitations, subject, removed ? [removed.email] : [])
 
   return membersResponse(db, id)
 }

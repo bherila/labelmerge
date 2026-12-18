@@ -11,7 +11,7 @@ import { quickLinkHash } from '../src/lib/quickLink'
 import { SHEETS, labelsPerPage } from '../src/lib/sheets'
 import { type Env, invitationConfig } from './env'
 import { BadRequest } from './http'
-import { revokeUnshared } from './invitations'
+import { pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import * as members from './members'
 import { type AgentProps, SCOPES, type Scope, appOrigin, isScope } from './oauth'
@@ -284,8 +284,9 @@ export const TOOLS = [
     input: { id: listId, confirm: z.literal(true).describe('Must be true: the person agreed to delete it.') },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: async ({ id }, { env, props }) => {
+      const waiting = await pendingAddresses(env.DB, id)
       await body(await lists.destroy(env.DB, props.sub, id))
-      await revokeUnshared(env.DB, invitationConfig(env), props.sub)
+      await revokeUnshared(env.DB, invitationConfig(env), props.sub, waiting)
       return { deleted: true, id }
     },
   }),
