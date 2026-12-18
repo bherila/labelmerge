@@ -47,6 +47,27 @@ export interface Member {
   name: string | null
   pending: boolean
   addedAt: string
+  /** For a pending share: the invitation to labelmerge sent to this address, if any. */
+  invitation: { expiresAt: string } | null
+}
+
+/** Whether this person may invite people to labelmerge (decided by the identity provider). */
+export interface InviteAuthority {
+  /** labelmerge is set up to send invitations at all. */
+  available: boolean
+  allowed: boolean
+  /** Invitations left, or null when unlimited. */
+  remaining: number | null
+  expiresAt: string | null
+  reason: 'not_enabled' | 'not_permitted' | 'allowance_spent' | 'unavailable' | null
+}
+
+/** An invitation just sent. The link is a single-use sign-up link for the invited address only. */
+export type InvitationResult = { link: string, emailSent: boolean, expiresAt: string } | { error: string, message: string }
+
+export interface MembersChange {
+  members: Member[]
+  invitation?: InvitationResult
 }
 
 export class ApiError extends Error {
@@ -85,8 +106,11 @@ export const api = {
   copy: (id: string, name?: string) =>
     request<{ list: ListDetail }>(`/api/lists/${id}/copy`, { method: 'POST', body: JSON.stringify(name ? { name } : {}) }).then(list),
   remove: (id: string) => request<void>(`/api/lists/${id}`, { method: 'DELETE' }),
-  share: (id: string, email: string, role: Member['role']) =>
-    request<{ members: Member[] }>(`/api/lists/${id}/members`, { method: 'POST', body: JSON.stringify({ email, role }) }).then((body) => body.members),
+  share: (id: string, email: string, role: Member['role'], invite = false) =>
+    request<MembersChange>(`/api/lists/${id}/members`, { method: 'POST', body: JSON.stringify({ email, role, ...(invite ? { invite } : {}) }) }),
+  invite: (id: string, memberId: string) =>
+    request<MembersChange>(`/api/lists/${id}/members/${memberId}/invitation`, { method: 'POST', body: '{}' }),
+  inviteAuthority: () => request<InviteAuthority>('/api/invitations'),
   setRole: (id: string, memberId: string, role: Member['role']) =>
     request<{ members: Member[] }>(`/api/lists/${id}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify({ role }) }).then((body) => body.members),
   unshare: (id: string, memberId: string) =>

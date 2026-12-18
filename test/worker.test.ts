@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createVerify, generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { signInReturnPath } from '../src/lib/signIn'
@@ -17,7 +17,25 @@ const DISCOVERY = '/.well-known/oauth-authorization-server'
 const SINGLE = 'urn:auth-manager:acr:single'
 const SECRET = 'test-session-secret-that-is-long-enough-0123456789'
 
+const INVITATION_KEYS = generateKeyPairSync('rsa', { modulusLength: 2048 })
+const INVITATION_PRIVATE_KEY = INVITATION_KEYS.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string
+
+interface InvitationState {
+  authority: Record<string, unknown>
+  /** Answer the next create or resend with this error instead. */
+  refuse: { status: number, error: string } | null
+  emailSent: boolean
+  /** Provider invitations by id, as the provider holds them. */
+  issued: Map<number, { email: string, status: 'pending' | 'revoked' | 'accepted' }>
+  /** Each call: path, actor and body, after the token and assertion were checked. */
+  calls: { path: string, sub: string, body: Record<string, unknown> }[]
+  tokens: Set<string>
+  tokensIssued: number
+  jtis: Set<string>
+}
+
 interface ProviderState {
+  invitations: InvitationState
   status: Record<string, unknown> | 'down'
   metadata: Response
   identity: Record<string, unknown>
@@ -52,6 +70,16 @@ beforeEach(() => {
     tombstones: [],
     acknowledged: [],
     calls: [],
+    invitations: {
+      authority: { in_force: true, allowed: true, error: null, allowance: { remaining: 2, expires_at: null } },
+      refuse: null,
+      emailSent: true,
+      issued: new Map(),
+      calls: [],
+      tokens: new Set(),
+      tokensIssued: 0,
+      jtis: new Set(),
+    },
   }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(input)
@@ -62,6 +90,16 @@ beforeEach(() => {
       expect(headers.has('Authorization')).toBe(false)
       expect(init.redirect).toBe('manual')
       return provider.metadata.clone()
+    }
+    if (url.pathname === '/oauth/token' && new URLSearchParams(init.body as URLSearchParams).get('grant_type') === 'client_credentials') {
+      const body = new URLSearchParams(init.body as URLSearchParams)
+      expect(Object.fromEntries(body)).toEqual({ grant_type: 'client_credentials', client_id: 'client-1', client_secret: 'secret-1', scope: 'invitations:admit' })
+      const token = `cc-${provider.invitations.tokensIssued += 1}`
+      provider.invitations.tokens.add(token)
+      return Response.json({ access_token: token, token_type: 'Bearer', expires_in: 300 })
+    }
+    if (url.pathname.startsWith('/api/application-invitations')) {
+      return invitationEndpoint(url, init)
     }
     if (url.pathname === '/oauth/token') {
       const body = new URLSearchParams(init.body as URLSearchParams)
@@ -91,6 +129,59 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
 })
+
+/** The provider's application invitation endpoints, checking the token and actor assertion as it does. */
+function invitationEndpoint(url: URL, init: RequestInit): Response {
+  const state = provider.invitations
+  const headers = new Headers(init.headers)
+  const token = (headers.get('Authorization') ?? '').replace(/^Bearer /, '')
+  if (!state.tokens.has(token)) {
+    return Response.json({ error: 'invalid_token', message: 'Unauthenticated.' }, { status: 401 })
+  }
+  const text = init.body as string
+  const [header, claims, signature] = (headers.get('Actor-Assertion') ?? '').split('.')
+  const decode = (part: string | undefined) => JSON.parse(Buffer.from(part ?? '', 'base64url').toString()) as Record<string, unknown>
+  const verified = createVerify('RSA-SHA256').update(`${header}.${claims}`).verify(INVITATION_KEYS.publicKey, Buffer.from(signature ?? '', 'base64url'))
+  expect(verified).toBe(true)
+  expect(decode(header)).toEqual({ alg: 'RS256', typ: 'application-invitation+jwt', kid: 'labelmerge-1' })
+  const claim = decode(claims)
+  expect(Object.keys(claim).sort()).toEqual(['aud', 'body_sha256', 'exp', 'iat', 'iss', 'jti', 'method', 'sub'])
+  expect(claim).toMatchObject({ iss: 'client-1', aud: url.href, method: 'POST', body_sha256: createHash('sha256').update(text).digest('hex') })
+  expect(claim.jti).toMatch(/^[a-f0-9]{64}$/)
+  expect(state.jtis.has(claim.jti as string)).toBe(false)
+  state.jtis.add(claim.jti as string)
+  expect((claim.exp as number) - (claim.iat as number)).toBeLessThanOrEqual(60)
+  const body = JSON.parse(text) as Record<string, unknown>
+  state.calls.push({ path: url.pathname, sub: claim.sub as string, body })
+
+  const issue = (id: number, status: number) => Response.json({ invitation: { id, status: 'pending', expires_at: '2099-01-08T00:00:00Z', link: `${ISSUER}/invitations/secret-${id}-${state.calls.length}`, email_sent: state.emailSent } }, { status })
+  const refused = () => state.refuse ? Response.json({ error: state.refuse.error, message: 'Provider wording.' }, { status: state.refuse.status }) : null
+  if (url.pathname === '/api/application-invitations/authority') {
+    return Response.json({ authority: state.authority })
+  }
+  if (url.pathname === '/api/application-invitations') {
+    const refusal = refused()
+    if (refusal) return refusal
+    for (const invitation of state.issued.values()) {
+      if (invitation.email === body.email && invitation.status === 'pending') invitation.status = 'revoked'
+    }
+    const id = state.issued.size + 1
+    state.issued.set(id, { email: body.email as string, status: 'pending' })
+    return issue(id, 201)
+  }
+  const match = /^\/api\/application-invitations\/(\d+)\/(resend|revoke)$/.exec(url.pathname)
+  const invitation = match ? state.issued.get(Number(match[1])) : undefined
+  if (!match || !invitation) {
+    return Response.json({ error: 'invitation_not_found' }, { status: 404 })
+  }
+  if (match[2] === 'resend') {
+    if (invitation.status !== 'pending') return Response.json({ error: 'invitation_not_pending' }, { status: 409 })
+    return refused() ?? issue(Number(match[1]), 200)
+  }
+  if (invitation.status === 'accepted') return Response.json({ error: 'invitation_accepted' }, { status: 409 })
+  invitation.status = 'revoked'
+  return Response.json({ invitation: { id: Number(match[1]), status: 'revoked' } })
+}
 
 
 export function executionContext(): ExecutionContext {
@@ -791,6 +882,169 @@ describe('sharing', () => {
     }
     const full = await addMember(await owner(), list.id, { email: 'one-more@example.test' })
     expect(await full.json()).toMatchObject({ error: 'too_many_members' })
+  })
+})
+
+describe('invitations', () => {
+  const owner = async () => {
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    return sessionFor()
+  }
+  const as = async (sub: string) => {
+    provider.status = { contract_version: 1, active: true, subject: sub, credential_version: 1, recovery_epoch: 1 }
+    return sessionFor({ sub, cv: 1, name: `Person ${sub}`, email: `p${sub}@example.test` })
+  }
+  const shareWith = async (listId: string, address: string, invite = true) =>
+    call(`/api/lists/${listId}/members`, { method: 'POST', cookie: await owner(), body: JSON.stringify({ email: address, role: 'viewer', invite }) })
+  type Change = { members: { id: string, email: string, pending: boolean, invitation: { expiresAt: string } | null }[], invitation?: Record<string, unknown> }
+  const enable = () => {
+    env = { ...env, INVITATION_PRIVATE_KEY: INVITATION_PRIVATE_KEY, INVITATION_KEY_ID: 'labelmerge-1' }
+  }
+  const rows = () => env.DB.prepare('SELECT * FROM invitations ORDER BY email').all().then((result) => result.results)
+
+  it('offers no invitations until both invitation secrets are set, and still shares', async () => {
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ available: false, allowed: false })
+    const list = await createList(await owner())
+    const shared = await shareWith(list.id, 'new@example.test')
+    expect(shared.status).toBe(201)
+    expect(await shared.json()).toMatchObject({ members: [{ email: 'new@example.test', pending: true, invitation: null }], invitation: { error: 'invitations_unavailable' } })
+    expect(provider.invitations.calls).toEqual([])
+  })
+
+  it('invites a new address as the owner, with a signed actor assertion, and shows the link to the owner only', async () => {
+    enable()
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toEqual({ available: true, allowed: true, remaining: 2, expiresAt: null, reason: null })
+
+    const list = await createList(await owner())
+    const shared = await shareWith(list.id, ' New@Example.TEST ')
+    expect(shared.status).toBe(201)
+    const body = await shared.json() as Change
+    expect(body.invitation).toEqual({ link: expect.stringMatching(`^${ISSUER}/invitations/secret-1-`), emailSent: true, expiresAt: '2099-01-08T00:00:00Z' })
+    expect(body.members).toEqual([expect.objectContaining({ email: 'new@example.test', pending: true, invitation: { expiresAt: '2099-01-08T00:00:00Z' } })])
+    expect(provider.invitations.calls.map(({ path, sub, body }) => [path, sub, body])).toEqual([
+      ['/api/application-invitations/authority', '42', {}],
+      ['/api/application-invitations/authority', '42', {}],
+      ['/api/application-invitations', '42', { email: 'new@example.test' }],
+    ])
+    // The link is never kept here, nor shown to anyone else.
+    expect(await rows()).toEqual([{ email: 'new@example.test', provider_id: 1, invited_by: '42', created_at: expect.any(String), expires_at: '2099-01-08T00:00:00Z' }])
+    expect(JSON.stringify(await (await call(`/api/lists/${list.id}`, { cookie: await owner() })).json())).not.toContain('secret-')
+    // One client credentials token serves every call while it lasts.
+    expect(provider.invitations.tokensIssued).toBe(1)
+  })
+
+  it('sends nothing while the provider has no invite rules for labelmerge, or refuses this person', async () => {
+    enable()
+    provider.invitations.authority = { in_force: false, allowed: true, error: null, allowance: null }
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ available: true, allowed: false, reason: 'not_enabled' })
+    const list = await createList(await owner())
+    expect(await (await shareWith(list.id, 'a@example.test')).json()).toMatchObject({ members: [{ email: 'a@example.test' }], invitation: { error: 'invitations_not_enabled' } })
+
+    provider.invitations.authority = { in_force: true, allowed: false, error: 'invite_not_permitted', allowance: null }
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, reason: 'not_permitted' })
+    expect(await (await shareWith(list.id, 'b@example.test')).json()).toMatchObject({ invitation: { error: 'invite_not_permitted' } })
+
+    provider.invitations.authority = { in_force: true, allowed: true, error: null, allowance: { remaining: 0, expires_at: null } }
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: false, reason: 'allowance_spent' })
+    expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toEqual([])
+    expect(await rows()).toEqual([])
+  })
+
+  it('passes on what the provider refuses, and keeps the share', async () => {
+    enable()
+    const list = await createList(await owner())
+    provider.invitations.refuse = { status: 403, error: 'invite_allowance_spent' }
+    expect(await (await shareWith(list.id, 'a@example.test')).json()).toMatchObject({ invitation: { error: 'invite_allowance_spent', message: 'You have no invitations left.' } })
+    provider.invitations.refuse = { status: 500, error: 'boom' }
+    const { members, invitation } = await (await shareWith(list.id, 'b@example.test')).json() as Change
+    expect(invitation).toEqual({ error: 'invitation_unavailable', message: expect.any(String) })
+    expect(members.map((member) => member.email)).toEqual(['a@example.test', 'b@example.test'])
+
+    const again = await call(`/api/lists/${list.id}/members/${members[1]!.id}/invitation`, { method: 'POST', cookie: await owner(), body: '{}' })
+    expect(again.status).toBe(502)
+    expect(await rows()).toEqual([])
+  })
+
+  it('says when the email could not be sent, so the owner can pass on the link', async () => {
+    enable()
+    provider.invitations.emailSent = false
+    const list = await createList(await owner())
+    expect(await (await shareWith(list.id, 'a@example.test')).json()).toMatchObject({ invitation: { emailSent: false, link: expect.any(String) } })
+  })
+
+  it('resends an invitation rather than spending another, and makes a new one once the old is gone', async () => {
+    enable()
+    const list = await createList(await owner())
+    const { members } = await (await shareWith(list.id, 'a@example.test')).json() as Change
+    const resend = async () => call(`/api/lists/${list.id}/members/${members[0]!.id}/invitation`, { method: 'POST', cookie: await owner(), body: '{}' })
+
+    const resent = await resend()
+    expect(resent.status).toBe(200)
+    expect(await resent.json()).toMatchObject({ invitation: { link: expect.stringContaining('/invitations/secret-1-') } })
+    expect(provider.invitations.calls.at(-1)?.path).toBe('/api/application-invitations/1/resend')
+
+    provider.invitations.issued.get(1)!.status = 'revoked'
+    expect(await (await resend()).json()).toMatchObject({ invitation: { link: expect.stringContaining('/invitations/secret-2-') } })
+    expect(provider.invitations.calls.slice(-2).map(({ path }) => path)).toEqual(['/api/application-invitations/1/resend', '/api/application-invitations'])
+    expect(await rows()).toEqual([expect.objectContaining({ email: 'a@example.test', provider_id: 2 })])
+
+    // Only the owner, and only for someone who has not signed in yet.
+    expect((await call(`/api/lists/${list.id}/members/${members[0]!.id}/invitation`, { method: 'POST', cookie: await as('9'), body: '{}' })).status).toBe(404)
+    await call('/api/lists', { cookie: await as('a') })
+    await env.DB.prepare("UPDATE list_members SET subject = 'a'").run()
+    expect(await (await resend()).json()).toMatchObject({ error: 'already_joined' })
+  })
+
+  it('forgets the invitation once the invited address signs in and claims its shares', async () => {
+    enable()
+    const list = await createList(await owner())
+    await shareWith(list.id, 'p7@example.test')
+    expect(await rows()).toHaveLength(1)
+    expect(await (await call('/api/lists', { cookie: await as('7') })).json()).toMatchObject({ lists: [{ id: list.id }] })
+    expect(await rows()).toEqual([])
+  })
+
+  it('revokes an invitation when no list is waiting for that address any more', async () => {
+    enable()
+    const first = await createList(await owner())
+    const second = await createList(await owner())
+    const { members } = await (await shareWith(first.id, 'a@example.test')).json() as Change
+    const { members: others } = await (await shareWith(second.id, 'a@example.test', false)).json() as Change
+    await shareWith(second.id, 'b@example.test')
+
+    // Another list still waits for a@, so its invitation stays.
+    await call(`/api/lists/${first.id}/members/${members[0]!.id}`, { method: 'DELETE', cookie: await owner() })
+    expect(provider.invitations.calls.some(({ path }) => path.endsWith('/revoke'))).toBe(false)
+
+    await call(`/api/lists/${second.id}/members/${others[0]!.id}`, { method: 'DELETE', cookie: await owner() })
+    expect(provider.invitations.issued.get(1)?.status).toBe('revoked')
+    expect(await rows()).toEqual([expect.objectContaining({ email: 'b@example.test' })])
+
+    // Deleting a list revokes the invitations only it was waiting on.
+    expect((await call(`/api/lists/${second.id}`, { method: 'DELETE', cookie: await owner() })).status).toBe(204)
+    expect(provider.invitations.issued.get(2)?.status).toBe('revoked')
+    expect(await rows()).toEqual([])
+  })
+
+  it('replaces a client token the provider stopped accepting, once', async () => {
+    enable()
+    await call('/api/invitations', { cookie: await owner() })
+    provider.invitations.tokens.clear()
+    expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ allowed: true })
+    expect(provider.invitations.tokensIssued).toBe(2)
+  })
+
+  it('drops the invitations of someone the provider deleted, and prunes expired ones nobody waits for', async () => {
+    enable()
+    const list = await createList(await owner())
+    await shareWith(list.id, 'a@example.test')
+    await env.DB.prepare("INSERT INTO invitations (email, provider_id, invited_by, created_at, expires_at) VALUES ('old@example.test', 9, '7', 'then', '2000-01-01T00:00:00Z')").run()
+    expect(await reconcileTombstones(env)).toEqual({ deleted: 0, failed: 0 })
+    expect(await rows()).toEqual([expect.objectContaining({ email: 'a@example.test' })])
+
+    provider.tombstones = [{ id: 't-1', subject: '42' }]
+    expect(await reconcileTombstones(env)).toEqual({ deleted: 1, failed: 0 })
+    expect(await rows()).toEqual([])
   })
 })
 

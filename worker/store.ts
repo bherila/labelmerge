@@ -239,6 +239,7 @@ export async function forgetPerson(db: D1Database, subject: string): Promise<voi
   await db.batch([
     db.prepare('DELETE FROM lists WHERE owner_subject = ?').bind(subject),
     db.prepare('DELETE FROM list_members WHERE subject = ?').bind(subject),
+    db.prepare('DELETE FROM invitations WHERE invited_by = ?').bind(subject),
     db.prepare('DELETE FROM people WHERE subject = ?').bind(subject),
   ])
 }

@@ -31,6 +31,7 @@
   // Deletions at the identity provider are reconciled hourly.
   "triggers": { "crons": ["17 * * * *"] },
   "vars": { "APP_URL": "https://labelmerge.vxcv.com" },
-  // OAUTH_ISSUER, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and SESSION_SECRET are Worker secrets.
+  // OAUTH_ISSUER, OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and SESSION_SECRET are Worker secrets, as
+  // are the optional INVITATION_PRIVATE_KEY and INVITATION_KEY_ID.
   "observability": { "enabled": true, "head_sampling_rate": 1 }
 }

@@ -11,6 +11,30 @@ export type Env = Omit<Cloudflare.Env, 'APP_URL'> & {
   OAUTH_CLIENT_SECRET?: string
   /** At least 32 random characters. Signs the session and sign-in cookies. */
   SESSION_SECRET?: string
+  /**
+   * The RS256 private key (PKCS #8 PEM) that signs actor assertions for the provider's
+   * application-requested invitations, and the key id the provider pinned its public half under.
+   * Without both, owners can share lists but labelmerge sends no invitations.
+   */
+  INVITATION_PRIVATE_KEY?: string
+  INVITATION_KEY_ID?: string
+}
+
+export interface InvitationConfig extends ProviderConfig {
+  privateKey: string
+  keyId: string
+}
+
+/** Invitations are offered only when sign-in works and both invitation secrets are set. */
+export function invitationConfig(env: Env): InvitationConfig | null {
+  const provider = providerConfig(env)
+  const privateKey = env.INVITATION_PRIVATE_KEY?.trim() ?? ''
+  const keyId = env.INVITATION_KEY_ID?.trim() ?? ''
+  if (!provider || !privateKey.startsWith('-----BEGIN PRIVATE KEY-----') || keyId === '') {
+    return null
+  }
+
+  return { ...provider, privateKey, keyId }
 }
 
 export interface ProviderConfig {
