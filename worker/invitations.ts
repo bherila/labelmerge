@@ -266,6 +266,13 @@ export async function invite(db: D1Database, config: InvitationConfig, subject: 
       ON CONFLICT (email) DO UPDATE SET provider_id = ?2, invited_by = ?3, created_at = ?4, expires_at = ?5`)
     .bind(email, result.id, subject, new Date().toISOString(), result.expiresAt)
     .run()
+  // The share may have been removed while the provider answered: the removal found no
+  // invitation to revoke then, so revoke it now rather than leave a working sign-up link.
+  const waiting = await db.prepare('SELECT 1 FROM list_members WHERE email = ? AND subject IS NULL').bind(email).first()
+  if (!waiting) {
+    await revokeUnshared(db, config, subject, [email])
+    throw new InvitationError(409, 'share_removed', 'That address no longer has a share waiting, so the invitation was withdrawn.')
+  }
 
   return result
 }

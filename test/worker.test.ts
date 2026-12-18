@@ -32,6 +32,8 @@ interface InvitationState {
   tokens: Set<string>
   tokensIssued: number
   jtis: Set<string>
+  /** Runs while a create is in flight, before the provider answers. */
+  duringCreate: (() => void) | null
 }
 
 interface ProviderState {
@@ -79,6 +81,7 @@ beforeEach(() => {
       tokens: new Set(),
       tokensIssued: 0,
       jtis: new Set(),
+      duringCreate: null,
     },
   }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
@@ -167,6 +170,7 @@ function invitationEndpoint(url: URL, init: RequestInit): Response {
     }
     const id = state.issued.size + 1
     state.issued.set(id, { email: body.email as string, status: 'pending' })
+    state.duringCreate?.()
     return issue(id, 201)
   }
   const match = /^\/api\/application-invitations\/(\d+)\/(resend|revoke)$/.exec(url.pathname)
@@ -1031,6 +1035,18 @@ describe('invitations', () => {
     expect((await call(`/api/lists/${theirs.id}`, { method: 'DELETE', cookie: await as('7') })).status).toBe(204)
     expect(provider.invitations.issued.get(1)?.status).toBe('revoked')
     expect(provider.invitations.calls.at(-1)).toMatchObject({ path: '/api/application-invitations/1/revoke', sub: '7' })
+    expect(await rows()).toEqual([])
+  })
+
+  it('withdraws an invitation whose share was removed while the provider was answering', async () => {
+    enable()
+    const list = await createList(await owner())
+    const { members } = await (await shareWith(list.id, 'a@example.test', false)).json() as Change
+    provider.invitations.duringCreate = () => (env.DB as unknown as { raw: { exec: (sql: string) => void } }).raw.exec('DELETE FROM list_members')
+    const sent = await call(`/api/lists/${list.id}/members/${members[0]!.id}/invitation`, { method: 'POST', cookie: await owner(), body: '{}' })
+    expect(sent.status).toBe(409)
+    expect(await sent.json()).toMatchObject({ error: 'share_removed' })
+    expect(provider.invitations.issued.get(1)?.status).toBe('revoked')
     expect(await rows()).toEqual([])
   })
 
