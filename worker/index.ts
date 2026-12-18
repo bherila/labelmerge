@@ -2,8 +2,9 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 
 import { applicationArtwork, applicationIcon } from './artwork'
 import { callback, login, logout } from './auth'
-import { type Env, providerConfig } from './env'
+import { type Env, invitationConfig, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
+import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
@@ -12,7 +13,7 @@ import { authenticate } from './session'
 import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID}))?)?$`)
+const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID})(/invitation)?)?)?$`)
 
 function withCookie(response: Response, setCookie: string | null): Response {
   if (setCookie === null) {
@@ -51,7 +52,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)
   }
 
-  if (!path.startsWith('/api/lists')) {
+  if (!path.startsWith('/api/lists') && path !== '/api/invitations') {
     return error(404, 'not_found', 'Not found.')
   }
 
@@ -71,11 +72,15 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const id = match?.[1]
   const action = match?.[2]?.startsWith('/members') ? '/members' : match?.[2]
   const memberId = match?.[3]
+  const invitation = match?.[4] === '/invitation'
+  const invitations = invitationConfig(env)
   // Shares made to this person's verified address become theirs when they look at their lists.
   const claim = () => members.claimShares(env.DB, subject, email, ev)
 
   let response: Response
-  if (path === '/api/lists' && method === 'GET') {
+  if (path === '/api/invitations') {
+    response = method === 'GET' ? await authorityResponse(invitations, subject) : error(405, 'method_not_allowed', 'Method not allowed.')
+  } else if (path === '/api/lists' && method === 'GET') {
     await claim()
     response = await lists.index(env.DB, subject)
   } else if (path === '/api/lists' && method === 'POST') {
@@ -83,11 +88,13 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   } else if (id && action === '/copy' && method === 'POST') {
     response = await lists.copy(env.DB, subject, id, await readJson(request))
   } else if (id && action === '/members' && !memberId && method === 'POST') {
-    response = await members.add(env.DB, subject, email, id, await readJson(request))
-  } else if (id && memberId && method === 'PATCH') {
+    response = await members.add(env.DB, subject, email, id, await readJson(request), invitations)
+  } else if (id && memberId && invitation && method === 'POST') {
+    response = await members.sendInvitation(env.DB, invitations, subject, id, memberId)
+  } else if (id && memberId && !invitation && method === 'PATCH') {
     response = await members.update(env.DB, subject, id, memberId, await readJson(request))
-  } else if (id && memberId && method === 'DELETE') {
-    response = await members.remove(env.DB, subject, id, memberId)
+  } else if (id && memberId && !invitation && method === 'DELETE') {
+    response = await members.remove(env.DB, subject, id, memberId, invitations)
   } else if (id && !action && method === 'GET') {
     response = await lists.show(env.DB, subject, id)
     if (response.status === 404 && ev) {
@@ -98,7 +105,12 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   } else if (id && !action && method === 'PATCH') {
     response = await lists.update(env.DB, subject, id, await readJson(request))
   } else if (id && !action && method === 'DELETE') {
+    const waiting = await pendingAddresses(env.DB, id)
     response = await lists.destroy(env.DB, subject, id)
+    if (response.ok) {
+      // Its pending shares went with it; so do invitations nobody else is waiting on.
+      await revokeUnshared(env.DB, invitations, subject, waiting)
+    }
   } else {
     response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')
   }

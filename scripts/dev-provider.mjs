@@ -17,6 +17,8 @@ const PEOPLE = {
 }
 const codes = new Map()
 const tokens = new Map()
+const clientTokens = new Set()
+const invitations = new Map()
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json', ...headers })
@@ -61,6 +63,14 @@ createServer(async (req, res) => {
   }
   if (url.pathname === '/oauth/token' && req.method === 'POST') {
     const form = new URLSearchParams(await readBody(req))
+    if (form.get('grant_type') === 'client_credentials') {
+      if (form.get('client_id') !== CLIENT_ID || form.get('client_secret') !== CLIENT_SECRET || form.get('scope') !== 'invitations:admit') {
+        return send(res, 401, { error: 'invalid_client' })
+      }
+      const token = randomBytes(24).toString('hex')
+      clientTokens.add(token)
+      return send(res, 200, { access_token: token, token_type: 'Bearer', expires_in: 300 })
+    }
     const grant = codes.get(form.get('code'))
     codes.delete(form.get('code'))
     const verifier = form.get('code_verifier') ?? ''
@@ -79,6 +89,35 @@ createServer(async (req, res) => {
     if (!basicOk(req)) return send(res, 401, { error: 'unauthenticated' })
     const { subject } = JSON.parse(await readBody(req) || '{}')
     return send(res, 200, { contract_version: 1, active: Boolean(PEOPLE[subject]), subject, credential_version: 1, recovery_epoch: 1 })
+  }
+  // Application-requested invitations, for trying the sharing panel's invite option. Unlike the
+  // real provider this checks only the client token, not the actor assertion's signature, sends
+  // no email, and lets everyone invite: set INVITATION_PRIVATE_KEY to any RSA key and
+  // INVITATION_KEY_ID to any id in .dev.vars to turn the option on.
+  if (url.pathname.startsWith('/api/application-invitations') && req.method === 'POST') {
+    if (!clientTokens.has((req.headers.authorization ?? '').replace(/^Bearer /, '')) || !req.headers['actor-assertion']) {
+      return send(res, 401, { error: 'invalid_token' })
+    }
+    const body = JSON.parse(await readBody(req) || '{}')
+    const issue = (id, status) => {
+      const link = `${ISSUER}/invitations/${randomBytes(16).toString('hex')}`
+      console.log(`invitation ${id} for ${invitations.get(id).email}: ${link}`)
+      return send(res, status, { invitation: { id, status: 'pending', expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString().replace(/\.\d+Z$/, 'Z'), link, email_sent: false } })
+    }
+    if (url.pathname === '/api/application-invitations/authority') {
+      return send(res, 200, { authority: { in_force: true, allowed: true, error: null, allowance: null } })
+    }
+    if (url.pathname === '/api/application-invitations') {
+      const id = invitations.size + 1
+      invitations.set(id, { email: body.email, status: 'pending' })
+      return issue(id, 201)
+    }
+    const [, id, action] = /^\/api\/application-invitations\/(\d+)\/(resend|revoke)$/.exec(url.pathname) ?? []
+    const invitation = invitations.get(Number(id))
+    if (!invitation) return send(res, 404, { error: 'invitation_not_found' })
+    if (action === 'resend') return invitation.status === 'pending' ? issue(Number(id), 200) : send(res, 409, { error: 'invitation_not_pending' })
+    invitation.status = 'revoked'
+    return send(res, 200, { invitation: { id: Number(id), status: 'revoked' } })
   }
   if (url.pathname === '/api/reconciliation/identity-tombstones') {
     return basicOk(req) ? send(res, 200, { contract_version: 1, data: [], has_more: false, next_cursor: null }) : send(res, 401, { error: 'unauthenticated' })

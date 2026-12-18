@@ -9,8 +9,9 @@ import { MAX_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
 import { SHEETS, labelsPerPage } from '../src/lib/sheets'
-import type { Env } from './env'
+import { type Env, invitationConfig } from './env'
 import { BadRequest } from './http'
+import { pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import * as members from './members'
 import { type AgentProps, SCOPES, type Scope, appOrigin, isScope } from './oauth'
@@ -283,14 +284,16 @@ export const TOOLS = [
     input: { id: listId, confirm: z.literal(true).describe('Must be true: the person agreed to delete it.') },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: async ({ id }, { env, props }) => {
+      const waiting = await pendingAddresses(env.DB, id)
       await body(await lists.destroy(env.DB, props.sub, id))
+      await revokeUnshared(env.DB, invitationConfig(env), props.sub, waiting)
       return { deleted: true, id }
     },
   }),
   tool({
     name: 'lists_share',
     title: 'Share a list',
-    description: 'Gives someone access to a list you own by email address: they see it once they sign in to labelmerge with that verified address. No email is sent, so tell them, with the list link.',
+    description: 'Gives someone access to a list you own by email address: they see it once they sign in to labelmerge with that verified address. This tool sends no email, so tell them, with the list link. Inviting someone who does not use labelmerge yet is done by the owner on the website, in the list’s sharing panel.',
     scope: 'lists:share',
     input: { id: listId, email: z.string().email().max(254), role: z.enum(['viewer', 'editor']).describe('viewer can print; editor can also change addresses.') },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -313,7 +316,7 @@ export const TOOLS = [
     input: { id: listId, memberId: z.string().uuid() },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     run: async ({ id, memberId }, { env, props }) => {
-      await body(await members.remove(env.DB, props.sub, id, memberId))
+      await body(await members.remove(env.DB, props.sub, id, memberId, invitationConfig(env)))
       return { removed: true, id, memberId }
     },
   }),
