@@ -5,3 +5,9 @@ SESSION_SECRET=replace-with-at-least-32-random-characters
 # OAUTH_ISSUER=http://127.0.0.1:8788
 # OAUTH_CLIENT_ID=labelmerge-dev
 # OAUTH_CLIENT_SECRET=labelmerge-dev-secret
+# To try invitations against the dev provider (it does not check the signature), also set any
+# RSA key, e.g. from `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`, in quotes:
+# INVITATION_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----
+# ...
+# -----END PRIVATE KEY-----"
+# INVITATION_KEY_ID=dev

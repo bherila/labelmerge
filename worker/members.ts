@@ -1,4 +1,6 @@
+import type { InvitationConfig } from './env'
 import { BadRequest, json } from './http'
+import { InvitationError, invitationErrorResponse, invite, revokeUnshared } from './invitations'
 import { access } from './store'
 
 export const MAX_MEMBERS = 25
@@ -12,7 +14,12 @@ export interface Member {
   name: string | null
   pending: boolean
   addedAt: string
+  /** For a pending share: the invitation to labelmerge the provider sent to this address, if any. */
+  invitation: { expiresAt: string } | null
 }
+
+/** What a share or an invitation answers about the invitation it sent; the link is for the owner alone. */
+type InvitationResult = { link: string, emailSent: boolean, expiresAt: string } | { error: string, message: string }
 
 function fields(body: unknown): Record<string, unknown> {
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
@@ -28,13 +35,22 @@ function role(value: unknown): 'viewer' | 'editor' {
 
 export async function membersOf(db: D1Database, listId: string): Promise<Member[]> {
   const { results } = await db
-    .prepare(`SELECT m.id, m.email, m.role, m.subject, m.added_at, p.name
+    .prepare(`SELECT m.id, m.email, m.role, m.subject, m.added_at, p.name, i.expires_at AS invitation_expires_at
       FROM list_members m LEFT JOIN people p ON p.subject = m.subject
+        LEFT JOIN invitations i ON i.email = m.email AND m.subject IS NULL
       WHERE m.list_id = ? ORDER BY m.added_at, m.email`)
     .bind(listId)
-    .all<{ id: string, email: string, role: 'viewer' | 'editor', subject: string | null, added_at: string, name: string | null }>()
+    .all<{ id: string, email: string, role: 'viewer' | 'editor', subject: string | null, added_at: string, name: string | null, invitation_expires_at: string | null }>()
 
-  return results.map((row) => ({ id: row.id, email: row.email, role: row.role, name: row.subject ? (row.name ?? '') : null, pending: row.subject === null, addedAt: row.added_at }))
+  return results.map((row) => ({
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    name: row.subject ? (row.name ?? '') : null,
+    pending: row.subject === null,
+    addedAt: row.added_at,
+    invitation: row.invitation_expires_at ? { expiresAt: row.invitation_expires_at } : null,
+  }))
 }
 
 /**
@@ -53,6 +69,8 @@ export async function claimShares(db: D1Database, subject: string, email: string
         AND list_id NOT IN (SELECT list_id FROM list_members WHERE subject = ?1)`)
     .bind(subject, new Date().toISOString(), email.toLowerCase())
     .run()
+  // Whoever was invited at this address has arrived; the invitation has nothing left to do.
+  await db.prepare('DELETE FROM invitations WHERE email = ?').bind(email.toLowerCase()).run()
 }
 
 async function ownedList(db: D1Database, id: string, subject: string): Promise<Response | null> {
@@ -67,9 +85,28 @@ async function ownedList(db: D1Database, id: string, subject: string): Promise<R
   return null
 }
 
-const membersResponse = async (db: D1Database, id: string, status = 200) => json({ members: await membersOf(db, id) }, status)
+const membersResponse = async (db: D1Database, id: string, status = 200, extra: Record<string, unknown> = {}) => json({ members: await membersOf(db, id), ...extra }, status)
 
-export async function add(db: D1Database, subject: string, ownEmail: string, id: string, body: unknown): Promise<Response> {
+async function inviteResult(db: D1Database, config: InvitationConfig | null, subject: string, email: string): Promise<InvitationResult> {
+  if (!config) {
+    return { error: 'invitations_unavailable', message: 'labelmerge cannot send invitations.' }
+  }
+  try {
+    const sent = await invite(db, config, subject, email)
+    return { link: sent.link, emailSent: sent.emailSent, expiresAt: sent.expiresAt }
+  } catch (cause) {
+    if (cause instanceof InvitationError) {
+      return { error: cause.code, message: cause.message }
+    }
+    throw cause
+  }
+}
+
+/**
+ * Share with an address. With `invite: true` the provider also invites that address to
+ * labelmerge; the share stands even if the invitation is refused, and the answer says why.
+ */
+export async function add(db: D1Database, subject: string, ownEmail: string, id: string, body: unknown, invitations: InvitationConfig | null = null): Promise<Response> {
   const refused = await ownedList(db, id, subject)
   if (refused) {
     return refused
@@ -96,8 +133,38 @@ export async function add(db: D1Database, subject: string, ownEmail: string, id:
       ? json({ error: 'already_shared', message: 'This list is already shared with that address.' }, 409)
       : json({ error: 'too_many_members', message: `A list can be shared with at most ${MAX_MEMBERS} people.` }, 409)
   }
+  if (input.invite === true) {
+    return membersResponse(db, id, 201, { invitation: await inviteResult(db, invitations, subject, email) })
+  }
 
   return membersResponse(db, id, 201)
+}
+
+/** The owner invites (or invites again) someone a list is shared with who has not signed in yet. */
+export async function sendInvitation(db: D1Database, invitations: InvitationConfig | null, subject: string, id: string, memberId: string): Promise<Response> {
+  const refused = await ownedList(db, id, subject)
+  if (refused) {
+    return refused
+  }
+  const member = await db.prepare('SELECT email, subject FROM list_members WHERE id = ? AND list_id = ?').bind(memberId, id).first<{ email: string, subject: string | null }>()
+  if (!member) {
+    return json({ error: 'not_found', message: 'That person no longer has this list.' }, 404)
+  }
+  if (member.subject !== null) {
+    return json({ error: 'already_joined', message: 'They have already signed in and have the list.' }, 409)
+  }
+  if (!invitations) {
+    return json({ error: 'invitations_unavailable', message: 'labelmerge cannot send invitations.' }, 404)
+  }
+  try {
+    const sent = await invite(db, invitations, subject, member.email)
+    return membersResponse(db, id, 200, { invitation: { link: sent.link, emailSent: sent.emailSent, expiresAt: sent.expiresAt } })
+  } catch (cause) {
+    if (cause instanceof InvitationError) {
+      return invitationErrorResponse(cause)
+    }
+    throw cause
+  }
 }
 
 export async function update(db: D1Database, subject: string, id: string, memberId: string, body: unknown): Promise<Response> {
@@ -114,11 +181,14 @@ export async function update(db: D1Database, subject: string, id: string, member
 }
 
 /** The owner removes someone, or a member leaves. */
-export async function remove(db: D1Database, subject: string, id: string, memberId: string): Promise<Response> {
+export async function remove(db: D1Database, subject: string, id: string, memberId: string, invitations: InvitationConfig | null = null): Promise<Response> {
   const found = await access(db, id, subject)
   if (!found) {
     return json({ error: 'not_found', message: 'No such list.' }, 404)
   }
+  const removed = found.role === 'owner'
+    ? await db.prepare('SELECT email FROM list_members WHERE id = ? AND list_id = ? AND subject IS NULL').bind(memberId, id).first<{ email: string }>()
+    : null
   const result = found.role === 'owner'
     ? await db.prepare('DELETE FROM list_members WHERE id = ? AND list_id = ?').bind(memberId, id).run()
     : await db.prepare('DELETE FROM list_members WHERE id = ? AND list_id = ? AND subject = ?').bind(memberId, id, subject).run()
@@ -128,5 +198,10 @@ export async function remove(db: D1Database, subject: string, id: string, member
       : json({ error: 'not_owner', message: 'Only the owner can remove other people.' }, 403)
   }
 
-  return found.role === 'owner' ? membersResponse(db, id) : new Response(null, { status: 204 })
+  if (found.role !== 'owner') {
+    return new Response(null, { status: 204 })
+  }
+  await revokeUnshared(db, invitations, subject, removed ? [removed.email] : [])
+
+  return membersResponse(db, id)
 }

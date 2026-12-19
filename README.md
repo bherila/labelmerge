@@ -28,10 +28,13 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   directory or your account settings. Up to 12 shortcuts from your last sign-in
   appear when they fit in the session cookie. Opening the menu loads any custom
   icons from this site without contacting the other applications.
-- Lists can be shared, by email address, with up to 25 people who can view or edit. Nobody is
-  emailed: the owner sends the link, and the list appears for whoever signs in with that
-  address, provided the identity provider has verified it. Members can leave; only the owner
-  can delete.
+- Lists can be shared, by email address, with up to 25 people who can view or edit. Sharing
+  itself emails nobody: the list appears for whoever signs in with that address, provided the
+  identity provider has verified it. Members can leave; only the owner can delete.
+- Someone who doesn't use labelmerge yet can be **invited** while sharing (or later, from the
+  list's sharing panel). The identity provider decides who may invite and how many invitations
+  they have left, emails the invitation, and admits the person to labelmerge when they accept it
+  (see [Invitations](#invitations)).
 - **AI assistants** can import, read, edit and share lists over [MCP](https://modelcontextprotocol.io/),
   and hand you links to print (see below).
 
@@ -73,10 +76,11 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
 | `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
+| `/api/invitations`, `/api/lists/:id/members/:memberId/invitation` | `worker/invitations.ts`: invitations to labelmerge, sent by the identity provider |
 | `/.well-known/oauth-*`, `/oauth/register`, `/oauth/token` | [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): agent OAuth (RFC 8414 and 9728 discovery, dynamic and metadata-document clients, PKCE S256, RFC 8707 resource binding) |
 | `/oauth/authorize` | `worker/oauth.ts`: the site's own sign-in, then a consent page |
 | `/api/v1/mcp` | `worker/mcp.ts`: MCP over streamable HTTP, stateless, with the official SDK |
-| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships, name and agent connections of people deleted at the identity provider |
+| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships, invitations, name and agent connections of people deleted at the identity provider, and forgets expired invitations |
 
 The label logic (`src/lib/parser.ts`, `layout.ts`, `sheets.ts`) is shared by the on-screen preview
 and the PDF renderer (`src/lib/pdf.ts`), and the Worker reuses it to validate saved settings.
@@ -87,6 +91,11 @@ an entry, rename, change the layout. Each entry carries a revision, so edits by 
 different addresses merge, while a stale edit to the same address is refused with the current
 list. Writes are compare-and-swap on the list's version, and the operations are kept in
 `list_changes` with a full copy of the entries every 20 versions.
+
+At sign-in the Worker reads the identity provider's OAuth authorization server metadata.
+The callback must include the exact issuer when the provider advertises RFC 9207.
+A 404 supports older providers without metadata. Other discovery failures pause sign-in.
+When supplied, the issuer must always match.
 
 The signed session cookie carries the provider subject, credential generation and recovery
 epoch. The Worker checks the account with the provider every five minutes on reads and
@@ -102,10 +111,37 @@ Agent access is OAuth served by this Worker; the identity provider only signs pe
 codes, tokens and registered clients live in Workers KV (`OAUTH_KV`), hashed by the library. KV
 writes are limited on the free plan, so access tokens last four hours, a connection ends after 30
 idle days, and registration and token requests are rate-limited per address (`OAUTH_LIMIT`).
+Opening and approving consent both require a website sign-in with a recognized password,
+passkey, federated or multi-factor authentication context (`acr` and `amr`). Email code alone
+and older sessions without this evidence can still use the website. Sign in again with an
+eligible method to connect an assistant. Existing connections keep their refresh policy.
+
 Approving a connection re-checks the person with the provider, as does every token refresh;
 a person the provider no longer vouches for loses the connection. Every MCP request also checks
 that the person still has a record here, so a deletion takes effect at once rather than after
 KV propagation.
+
+## Invitations
+
+Sharing a list with an address gives nobody an account. Whether a new person may sign in to
+labelmerge at all is the identity provider's access list for labelmerge. When that list does not
+let them in (for example, only invited people may sign in), the owner can ask the provider to
+invite them, using the provider's application-requested admission invitations:
+
+- labelmerge calls the provider as its own client (a client credentials token with scope
+  `invitations:admit`) and names the owner in a one-minute RS256 actor assertion bound to the exact
+  URL and request body. The provider checks that the owner may still sign in to labelmerge.
+- **Who may invite is the provider's decision.** labelmerge has no invite rule of its own: it sends
+  invitations only while the provider's access list for labelmerge has `invite` entries, and only
+  for people they allow, within any allowance they set. Without such entries the option is hidden.
+  Only a list's owner can invite, and only someone the list is shared with who has not signed in.
+- The provider sends the email. Its link is single-use, works only for the invited address and
+  expires in seven days. labelmerge shows it once to the owner who asked (to send themselves if the
+  email could not be sent) and never stores, logs or gives it to an AI assistant.
+- Accepting admits the person to labelmerge only, with no roles; creating an account that way
+  needs a code emailed to the invited address. Their first sign-in claims the list as for any share.
+- Inviting an address again resends the same invitation (a new link; the old one stops working).
+  Removing the last pending share to an address, or deleting the list, revokes its invitation.
 
 ## Develop
 
@@ -159,6 +195,22 @@ Worker secrets, set once with `wrangler secret put <NAME>`:
 | `OAUTH_ISSUER` | the identity provider's issuer origin |
 | `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | a confidential authorization-code client whose redirect URI is `<APP_URL>/auth/callback` |
 | `SESSION_SECRET` | at least 32 random characters; rotating it signs everyone out |
+| `INVITATION_PRIVATE_KEY`, `INVITATION_KEY_ID` | optional: the RS256 private key (PKCS #8 PEM) that signs invitation actor assertions, and the key id the provider pinned its public half under. Without both, nobody can invite |
 
 The provider client must be allowed to call the provider's identity-status and tombstone
 reconciliation endpoints with its client credentials.
+
+To turn on invitations, follow the provider's "Enabling" steps for application-requested
+invitations, then:
+
+1. Generate a key pair for invitations only (not the OAuth client's):
+   `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out invitation.pem` and
+   `openssl pkey -in invitation.pem -pubout -out invitation.pub.pem`.
+2. Give the provider's operator `invitation.pub.pem` and a key id; they pin it to labelmerge and
+   allow labelmerge's client the client credentials grant.
+3. `wrangler secret put INVITATION_PRIVATE_KEY < invitation.pem` and
+   `wrangler secret put INVITATION_KEY_ID`, then delete the local copy of the private key.
+4. On the provider, give the people who may invite **Invite others** on labelmerge's access list
+   (Authenticated Users for everyone, or a group), optionally with an allowance.
+
+To rotate, have the provider list both key ids, change the two secrets, then remove the old id.

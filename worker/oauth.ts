@@ -216,6 +216,10 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
     return signIn
   }
   const session = auth.session
+  // Check both requests: the sign-in can change after the consent page opens.
+  if (session.canGrant !== true) {
+    return problem('To connect an assistant, sign in again with a password, passkey or your organization’s sign-in service. Then restart the connection.', 403)
+  }
 
   try {
     if (request.method === 'GET') {
