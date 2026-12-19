@@ -22,7 +22,7 @@ const INVITATION_PRIVATE_KEY = INVITATION_KEYS.privateKey.export({ type: 'pkcs8'
 
 interface InvitationState {
   authority: Record<string, unknown>
-  /** Answer the next create or resend with this error instead. */
+  /** Answer the next create, resend or revoke with this error instead. */
   refuse: { status: number, error: string } | null
   emailSent: boolean
   /** Provider invitations by id, as the provider holds them. */
@@ -183,6 +183,7 @@ function invitationEndpoint(url: URL, init: RequestInit): Response {
     return refused() ?? issue(Number(match[1]), 200)
   }
   if (invitation.status === 'accepted') return Response.json({ error: 'invitation_accepted' }, { status: 409 })
+  if (state.refuse) return refused()!
   invitation.status = 'revoked'
   return Response.json({ invitation: { id: Number(match[1]), status: 'revoked' } })
 }
@@ -1048,6 +1049,21 @@ describe('invitations', () => {
     expect(await sent.json()).toMatchObject({ error: 'share_removed' })
     expect(provider.invitations.issued.get(1)?.status).toBe('revoked')
     expect(await rows()).toEqual([])
+  })
+
+  it('does not claim the invitation was withdrawn if revocation failed after share removal', async () => {
+    enable()
+    const list = await createList(await owner())
+    const { members } = await (await shareWith(list.id, 'a@example.test', false)).json() as Change
+    provider.invitations.duringCreate = () => {
+      (env.DB as unknown as { raw: { exec: (sql: string) => void } }).raw.exec('DELETE FROM list_members')
+      provider.invitations.refuse = { status: 503, error: 'temporarily_unavailable' }
+    }
+    const sent = await call(`/api/lists/${list.id}/members/${members[0]!.id}/invitation`, { method: 'POST', cookie: await owner(), body: '{}' })
+    expect(sent.status).toBe(409)
+    expect(provider.invitations.issued.get(1)?.status).toBe('pending')
+    expect(await rows()).toHaveLength(1)
+    expect(await sent.json()).toMatchObject({ error: 'share_removed', message: 'That address no longer has a share waiting.' })
   })
 
   it('forgets the invitation once the invited address signs in and claims its shares', async () => {
