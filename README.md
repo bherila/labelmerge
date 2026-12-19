@@ -71,7 +71,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 
 | Path | Served by |
 | --- | --- |
-| everything except below | static files from `dist/client` (the React app), never invoking the Worker |
+| everything except below | static files from `.cloudflare/output/v1/workers/default/assets` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
 | `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
@@ -161,16 +161,21 @@ accepts a plain-HTTP issuer only when both it and the app run on loopback.
 
 Run `pnpm type-check`, `pnpm test` and `pnpm build`. The Worker tests use SQLite with the
 real migrations and a mocked provider. After building, run `pnpm test:browser` for Chromium
-coverage of local drafts, quick links and PDF generation. These tests serve only `dist/client`
+coverage of local drafts, quick links and PDF generation. These tests serve only `.cloudflare/output/v1/workers/default/assets`
 on loopback with Python 3 and stub the account response. Install Chromium once with
 `pnpm exec playwright install --only-shell chromium`.
+
+The Vite plugin reads `cloudflare.config.ts`, which imports the resource settings from
+`wrangler.jsonc`. Wrangler still manages D1 migrations and type generation. Set
+`OAUTH_KV_ID` for production builds. Run `pnpm run build:deploy` to verify the output
+and run a deployment dry run.
 
 After changing `wrangler.jsonc`, run `pnpm cf-typegen` to regenerate `worker/worker-configuration.d.ts`.
 
 ## Deploy
 
 GitHub Actions deploys every push to `main` (`.github/workflows/deploy.yml`): checks, D1
-migrations, then `wrangler deploy`. It needs, in the `production` environment, the secrets
+migrations, then `cf deploy --prebuilt`. It needs, in the `production` environment, the secrets
 `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 and the zone's Workers Routes, edit) and
 `CLOUDFLARE_ACCOUNT_ID`, and the repository variable `DEPLOY_ENABLED=true`.
 

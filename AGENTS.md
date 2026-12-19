@@ -5,10 +5,10 @@
   issuer is a Worker secret. Use `*.example.test` hosts in tests and docs.
 - Stack: Vite 8 + React 19 + Tailwind 4 SPA, one Cloudflare Worker (`worker/`) with static assets
   and D1. TypeScript 7. Use pnpm with the committed lockfile.
-- `@cloudflare/vite-plugin` is pinned to 1.x on purpose: 2.x stops reading `wrangler.jsonc` and
-  needs a `cloudflare.config.ts` migration, which should be its own change.
-- The Worker should run only for `/api/*` and `/auth/*` (`assets.run_worker_first`), so static
-  hits stay free. PDFs are made in the browser; keep server CPU near zero (free plan: 10 ms).
+- Vite plugin 2 builds through `cloudflare.config.ts`. Keep resource settings shared with
+  `wrangler.jsonc` for D1 migrations and types. Deploy verified Build Output with `cf deploy --prebuilt`.
+- Only API, authentication, OAuth and discovery paths run the Worker first. Keep static hits
+  free and generate PDFs in the browser (free plan CPU budget is 10 ms).
 - Run `pnpm type-check && pnpm test && pnpm build` before pushing; gate on their exit codes.
 - Schema changes are new files in `migrations/`; never edit an applied one.
 - Changes to sign-in, sessions or provider calls need a test in `test/worker.test.ts` that fails
