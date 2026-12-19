@@ -16,6 +16,7 @@ export default defineConfig(({ command, mode }) => ({
     react(),
     tailwindcss(),
     cloudflare({
+      persistState: { path: '.wrangler/state' },
       types: { generate: false },
       // Text bindings do not automatically pick up .dev.vars in plugin v2.
       config: command === 'serve' ? config => ({
