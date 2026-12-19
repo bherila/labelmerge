@@ -32,6 +32,12 @@ export default defineConfig({
     triggers: config.triggers.crons.map((schedule: string) => triggers.scheduled({ schedule })),
     env: {
       APP_URL: bindings.text(config.vars.APP_URL),
+      SESSION_SECRET: bindings.secret(),
+      OAUTH_CLIENT_ID: bindings.secret(),
+      OAUTH_CLIENT_SECRET: bindings.secret(),
+      OAUTH_ISSUER: bindings.secret(),
+      INVITATION_KEY_ID: bindings.secret(),
+      INVITATION_PRIVATE_KEY: bindings.secret(),
       DB: bindings.d1({ name: database.database_name, id: database.database_id }),
       OAUTH_KV: bindings.kv(id ? { id } : {}),
       OAUTH_LIMIT: bindings.rateLimit({ namespace: limit.namespace_id, simple: limit.simple }),

@@ -1,0 +1,37 @@
+// Exercise the real plugin with a fresh database and synthetic local settings.
+import assert from 'node:assert/strict'
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { createServer } from 'vite'
+
+const root = mkdtempSync(join(tmpdir(), 'worker-dev-'))
+const cwd = process.cwd()
+const keys = ['SESSION_SECRET', 'OAUTH_CLIENT_ID', 'OAUTH_CLIENT_SECRET', 'OAUTH_ISSUER', 'INVITATION_KEY_ID', 'INVITATION_PRIVATE_KEY']
+let server
+try {
+  for (const file of ['package.json', 'vite.config.ts', 'cloudflare.config.ts', 'wrangler.jsonc', 'migrations']) {
+    cpSync(file, join(root, file), { recursive: true })
+  }
+  symlinkSync(resolve('node_modules'), join(root, 'node_modules'), 'dir')
+  process.chdir(root)
+  mkdirSync('worker')
+  writeFileSync('worker/index.ts', `
+    export default { async fetch(request, env) {
+      return Response.json({
+        configured: ${JSON.stringify(keys)}.every(key => env[key] === 'fixture'),
+      })
+    } }
+  `)
+  writeFileSync('.dev.vars', keys.map(key => key + '=fixture').join('\n'))
+  server = await createServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
+  await server.listen()
+  const response = await fetch(new URL('/api/check', server.resolvedUrls.local[0]))
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  assert.equal(result.configured, true)
+} finally {
+  await server?.close()
+  process.chdir(cwd)
+  rmSync(root, { recursive: true, force: true })
+}
