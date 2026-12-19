@@ -23,7 +23,18 @@ export default defineConfig(({ command, mode }) => ({
         ...config,
         worker: {
           ...config.worker,
-          env: { ...config.worker.env, APP_URL: bindings.text(localAppUrl(mode)) },
+          env: {
+            ...config.worker.env,
+            APP_URL: bindings.text(localAppUrl(mode)),
+            // Local .dev.vars needs explicit bindings. In a deployment these
+            // would require credentials even for sites without invitations.
+            SESSION_SECRET: bindings.secret(),
+            OAUTH_CLIENT_ID: bindings.secret(),
+            OAUTH_CLIENT_SECRET: bindings.secret(),
+            OAUTH_ISSUER: bindings.secret(),
+            INVITATION_KEY_ID: bindings.secret(),
+            INVITATION_PRIVATE_KEY: bindings.secret(),
+          },
         },
       }) : undefined,
     }),

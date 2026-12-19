@@ -21,3 +21,8 @@ assert.equal(worker.assets.notFoundHandling, 'single-page-application')
 assert.equal(worker.env.ASSETS.type, 'assets')
 assert.ok(existsSync(root + '/assets/index.html'))
 assert.equal(worker.env.APP_URL.value, source.vars.APP_URL)
+// Sign-in and invitation credentials are optional. Declaring a secret in the
+// production artifact makes cf reject an installation that has not set it.
+for (const key of ['SESSION_SECRET', 'OAUTH_CLIENT_ID', 'OAUTH_CLIENT_SECRET', 'OAUTH_ISSUER', 'INVITATION_KEY_ID', 'INVITATION_PRIVATE_KEY']) {
+  assert.ok(!(key in worker.env), key + ' must remain optional at deploy time')
+}
