@@ -20,3 +20,4 @@ assert.deepEqual(worker.assets.runWorkerFirst, ['/api/*', '/auth/*', '/oauth/*',
 assert.equal(worker.assets.notFoundHandling, 'single-page-application')
 assert.equal(worker.env.ASSETS.type, 'assets')
 assert.ok(existsSync(root + '/assets/index.html'))
+assert.equal(worker.env.APP_URL.value, source.vars.APP_URL)

@@ -19,17 +19,19 @@ try {
   writeFileSync('worker/index.ts', `
     export default { async fetch(request, env) {
       return Response.json({
+        url: env.APP_URL,
         configured: ${JSON.stringify(keys)}.every(key => env[key] === 'fixture'),
       })
     } }
   `)
-  writeFileSync('.dev.vars', keys.map(key => key + '=fixture').join('\n'))
+  writeFileSync('.dev.vars', ['APP_URL=http://localhost:5199', ...keys.map(key => key + '=fixture')].join('\n'))
   server = await createServer({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' })
   await server.listen()
   const response = await fetch(new URL('/api/check', server.resolvedUrls.local[0]))
   assert.equal(response.status, 200)
   const result = await response.json()
   assert.equal(result.configured, true)
+  assert.equal(result.url, 'http://localhost:5199')
 } finally {
   await server?.close()
   process.chdir(cwd)
