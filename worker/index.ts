@@ -3,13 +3,14 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { applicationArtwork, applicationIcon } from './artwork'
 import { callback, login, logout } from './auth'
 import { type Env, invitationConfig, providerConfig } from './env'
-import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
+import { BadRequest, error, isSameOrigin, json, rateLimited, readJson, withSecurityHeaders } from './http'
 import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
 import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
 import { authenticate } from './session'
+import { pruneChanges } from './store'
 import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -34,6 +35,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 
   if ((path === '/api/me' || path === '/api/application-artwork') && method === 'GET') {
     const auth = await authenticate(request, env, config)
+    if (auth.kind === 'limited') {
+      return rateLimited()
+    }
     if (auth.kind === 'unavailable') {
       return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
     }
@@ -61,6 +65,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return error(403, 'cross_origin', 'Cross-site request refused.')
   }
   const auth = await authenticate(request, env, config, write)
+  if (auth.kind === 'limited') {
+    return rateLimited()
+  }
   if (auth.kind === 'unavailable') {
     return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
   }
@@ -75,7 +82,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const invitation = match?.[4] === '/invitation'
   const invitations = invitationConfig(env)
   // Shares made to this person's verified address become theirs when they look at their lists.
-  const claim = () => members.claimShares(env.DB, subject, email, ev)
+  const claim = () => members.claimWaitingShares(env, auth.session)
 
   let response: Response
   if (path === '/api/invitations') {
@@ -172,7 +179,7 @@ function providerFor(env: Env): OAuthProvider<Env> {
 export default {
   async fetch(request, env, context): Promise<Response> {
     if (await overLimit(request, env)) {
-      return withSecurityHeaders(error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { 'Retry-After': '60' }))
+      return withSecurityHeaders(rateLimited())
     }
 
     return withSecurityHeaders(await providerFor(env).fetch(request, env, context))
@@ -180,5 +187,7 @@ export default {
 
   async scheduled(_controller, env, context): Promise<void> {
     context.waitUntil(reconcileTombstones(env))
+    // Separate, so it still runs when the identity provider cannot be reached.
+    context.waitUntil(pruneChanges(env.DB))
   },
 } satisfies ExportedHandler<Env>

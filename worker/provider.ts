@@ -197,6 +197,18 @@ export async function identityStatus(config: ProviderConfig, subject: string): P
   throw new ProviderError('Malformed identity status')
 }
 
+/** Who signed in, with the credential generation and recovery epoch they signed in with. */
+export interface SignedInAs {
+  sub: string
+  cv: number
+  re: number
+}
+
+/** Whether the provider still vouches for a sign-in: same active account, not reset or restored since. */
+export function stillVouched(status: IdentityStatus, person: SignedInAs): boolean {
+  return status.active && status.subject === person.sub && status.credentialVersion === person.cv && status.recoveryEpoch <= person.re
+}
+
 export interface Tombstone {
   id: string
   subject: string

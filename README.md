@@ -80,7 +80,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | `/.well-known/oauth-*`, `/oauth/register`, `/oauth/token` | [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): agent OAuth (RFC 8414 and 9728 discovery, dynamic and metadata-document clients, PKCE S256, RFC 8707 resource binding) |
 | `/oauth/authorize` | `worker/oauth.ts`: the site's own sign-in, then a consent page |
 | `/api/v1/mcp` | `worker/mcp.ts`: MCP over streamable HTTP, stateless, with the official SDK |
-| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships, invitations, name and agent connections of people deleted at the identity provider, and forgets expired invitations |
+| hourly cron | `worker/tombstones.ts`: deletes the lists, memberships, invitations, name and agent connections of people deleted at the identity provider, and forgets expired invitations; `worker/store.ts`: deletes old entries of the change log |
 
 The label logic (`src/lib/parser.ts`, `layout.ts`, `sheets.ts`) is shared by the on-screen preview
 and the PDF renderer (`src/lib/pdf.ts`), and the Worker reuses it to validate saved settings.
@@ -90,7 +90,9 @@ the server, is a list of operations applied by `src/lib/entries.ts`: add, update
 an entry, rename, change the layout. Each entry carries a revision, so edits by two people to
 different addresses merge, while a stale edit to the same address is refused with the current
 list. Writes are compare-and-swap on the list's version, and the operations are kept in
-`list_changes` with a full copy of the entries every 20 versions.
+`list_changes` with a full copy of the entries every 20 versions. Nothing on the site reads that
+log; it lets an operator rebuild an earlier version. The hourly cron deletes changes over 90 days
+old, except each list's newest full copy from before then and everything after it.
 
 At sign-in the Worker reads the identity provider's OAuth authorization server metadata.
 The callback must include the exact issuer when the provider advertises RFC 9207.
@@ -100,6 +102,11 @@ When supplied, the issuer must always match.
 The signed session cookie carries the provider subject, credential generation and recovery
 epoch. The Worker checks the account with the provider every five minutes on reads and
 before every write. A disabled, reset, deleted or rolled-back identity ends the session.
+It also asks again before giving an earlier sign-in, or an assistant, a share that waits for
+their address: the address may belong to someone else by then, and a claimed share stays claimed.
+Those checks are a budget shared by everyone, so `SUBJECT_LIMIT` allows each person 100 a
+minute, counting an assistant's changes too. Past it the website answers 429 before asking the
+provider; the editor keeps unsaved changes and waits for **Try again**.
 A successful check sets a short-lived signed timestamp cookie bound to that session.
 Even if the response arrives after sign-out, the timestamp alone cannot sign anyone in.
 

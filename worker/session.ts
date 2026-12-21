@@ -1,7 +1,7 @@
 import { seal, unseal } from './crypto'
 import { type Env, type ProviderConfig, sessionSecret } from './env'
 import { clearCookie, cookie, readCookie } from './http'
-import { type ApplicationLink, type ProviderIdentity, identityStatus } from './provider'
+import { type ApplicationLink, type ProviderIdentity, identityStatus, stillVouched } from './provider'
 
 export const SESSION_COOKIE = '__Host-labelmerge_session'
 export const STATUS_COOKIE = '__Host-labelmerge_status'
@@ -86,12 +86,25 @@ export type Authenticated =
   | { kind: 'user', session: Session, setCookie: string | null }
   | { kind: 'anonymous', setCookie: string | null }
   | { kind: 'unavailable' }
+  | { kind: 'limited' }
+
+/**
+ * Whether this person has made too many changes in the last minute, on the website and through
+ * assistants together. The prefix keeps the count separate if another Worker in the account uses
+ * the same rate-limit namespace.
+ */
+export async function overSubjectLimit(env: Env, subject: string): Promise<boolean> {
+  const { success } = await env.SUBJECT_LIMIT.limit({ key: `labelmerge:${subject}` })
+
+  return !success
+}
 
 /**
  * Who is asking, revalidated with the provider when the last answer is older than
  * `STATUS_FRESHNESS_SECONDS`, or always when `fresh` (before a write). An inactive, changed or
  * rolled-back identity ends the session. If the provider cannot answer when it must, the result
- * is `unavailable`: an outage never stretches how long an old answer is trusted.
+ * is `unavailable`: an outage never stretches how long an old answer is trusted. Status checks
+ * are a budget shared by everyone, so one person asking for too many is `limited` before the call.
  */
 export async function authenticate(request: Request, env: Env, config: ProviderConfig | null, fresh = false): Promise<Authenticated> {
   const signed = readCookie(request, SESSION_COOKIE)
@@ -115,6 +128,10 @@ export async function authenticate(request: Request, env: Env, config: ProviderC
     }
   }
 
+  if (await overSubjectLimit(env, session.sub)) {
+    return { kind: 'limited' }
+  }
+
   let status
   try {
     status = await identityStatus(config, session.sub)
@@ -123,8 +140,7 @@ export async function authenticate(request: Request, env: Env, config: ProviderC
     return { kind: 'unavailable' }
   }
 
-  const valid = status.active && status.subject === session.sub && status.credentialVersion === session.cv && status.recoveryEpoch <= session.re
-  if (!valid) {
+  if (!stillVouched(status, session)) {
     return { kind: 'anonymous', setCookie: clearCookie(SESSION_COOKIE) }
   }
 

@@ -1,12 +1,14 @@
 import { createHash, createVerify, generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type Entry, type Op, applyOps, normalizeListSettings } from '../src/lib/entries'
 import { signInReturnPath } from '../src/lib/signIn'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
-import { safeReturnPath } from '../worker/http'
+import { MAX_BODY_BYTES, readJson, safeReturnPath } from '../worker/http'
 import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
+import { pruneChanges } from '../worker/store'
 import { reconcileTombstones } from '../worker/tombstones'
 import { fakeD1 } from './d1'
 import { fakeKV } from './kv'
@@ -56,6 +58,7 @@ function makeEnv(): Env {
     ASSETS: { fetch: async () => new Response('asset') } as unknown as Fetcher,
     OAUTH_KV: fakeKV(),
     OAUTH_LIMIT: { limit: async () => ({ success: true }) } as unknown as RateLimit,
+    SUBJECT_LIMIT: { limit: async () => ({ success: true }) } as unknown as RateLimit,
     OAUTH_ISSUER: ISSUER,
     OAUTH_CLIENT_ID: 'client-1',
     OAUTH_CLIENT_SECRET: 'secret-1',
@@ -588,6 +591,33 @@ describe('provider status', () => {
     expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
   })
 
+  it('refuses one person\'s excess changes before asking the provider, and leaves reads and others alone', async () => {
+    const keys: string[] = []
+    env.SUBJECT_LIMIT = { limit: async ({ key }: { key: string }) => {
+      keys.push(key)
+      return { success: key !== 'labelmerge:42' }
+    } } as unknown as RateLimit
+    const write = (cookie: string) => call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'x' }) })
+    const cookie = await sessionFor()
+    const refused = await write(cookie)
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('Retry-After')).toBe('60')
+    expect(await refused.json()).toEqual({ error: 'rate_limited', message: 'Too many requests. Try again in a minute.' })
+    expect((await call('/oauth/authorize', { cookie })).status).toBe(429)
+    expect(provider.calls).toEqual([])
+    expect((await call('/api/lists', { cookie })).status).toBe(200)
+    // A read costs a status check too once its last answer is stale.
+    expect((await call('/api/me', { cookie: await sessionFor({ chk: 0 }) })).status).toBe(429)
+    expect(provider.calls).toEqual([])
+
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    expect((await write(await sessionFor({ sub: '7', cv: 1 }))).status).toBe(201)
+    // Only a verified cookie names a subject to count.
+    keys.length = 0
+    expect((await write('__Host-labelmerge_session=forged')).status).toBe(401)
+    expect(keys).toEqual([])
+  })
+
   it('ignores a session cookie signed with another key or for another purpose', async () => {
     const now = Math.floor(Date.now() / 1000)
     const forged = await seal('another-secret-that-is-also-long-enough-000000', 'session.v1', { sub: '42', name: '', email: '', ev: true, cv: 3, re: 1, iat: now, exp: now + 60, chk: now })
@@ -711,6 +741,47 @@ describe('saved lists', () => {
     expect(log.results.map((row) => row.version)).toEqual([1, 20])
   })
 
+  it('prunes changes older than 90 days, keeping every version since then rebuildable and edits merging', async () => {
+    const cookie = await sessionFor()
+    const list = await createList(cookie)
+    const quiet = await createList(cookie)
+    const [jane, john] = list.entries
+    for (let rev = 1; rev <= 44; rev += 1) {
+      expect((await patchList(cookie, list.id, [{ op: 'update', id: jane!.id, rev, lines: [`Jane ${rev}`] }])).status).toBe(200)
+    }
+    const age = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+    await env.DB.prepare('UPDATE list_changes SET at = ? WHERE list_id = ? AND version <= 30').bind(age(91), list.id).run()
+    await env.DB.prepare('UPDATE list_changes SET at = ? WHERE list_id = ? AND version > 30').bind(age(89), list.id).run()
+    await env.DB.prepare('UPDATE list_changes SET at = ? WHERE list_id = ?').bind(age(400), quiet.id).run()
+    const versions = async (id: string) => (await env.DB.prepare('SELECT version FROM list_changes WHERE list_id = ? ORDER BY version').bind(id).all<{ version: number }>()).results.map((row) => row.version)
+    const before = await (await call(`/api/lists/${list.id}`, { cookie })).json() as ListBody
+
+    // One run is bounded; the cron does the rest even when the provider is down.
+    expect(await pruneChanges(env.DB, 5)).toBe(5)
+    provider.status = 'down'
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('unreachable'))
+    const work: Promise<unknown>[] = []
+    await worker.scheduled({} as ScheduledController, env, { ...executionContext(), waitUntil: (promise: Promise<unknown>) => void work.push(promise) } as ExecutionContext)
+    expect((await Promise.allSettled(work)).map((item) => item.status)).toEqual(['rejected', 'fulfilled'])
+    expect(await versions(list.id)).toEqual(Array.from({ length: 26 }, (_, index) => 20 + index))
+    expect(await versions(quiet.id)).toEqual([1])
+    expect(await pruneChanges(env.DB)).toBe(0)
+
+    // The oldest copy left plus the changes after it still make the current list.
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 3, recovery_epoch: 1 }
+    const { results: log } = await env.DB.prepare('SELECT ops, snapshot FROM list_changes WHERE list_id = ? ORDER BY version').bind(list.id).all<{ ops: string, snapshot: string | null }>()
+    const start = { name: '', settings: normalizeListSettings({}), entries: JSON.parse(log[0]!.snapshot!) as Entry[] }
+    const rebuilt = applyOps(start, log.slice(1).flatMap((row) => JSON.parse(row.ops) as Op[]), '42', 'now')
+    expect(rebuilt.ok && rebuilt.document.entries.map((entry) => [entry.id, entry.lines, entry.rev])).toEqual(before.list.entries.map((entry) => [entry.id, entry.lines, entry.rev]))
+
+    // Someone who loaded version 1, long before the window, still gets the current list or a clean merge.
+    const stale = await patchList(cookie, list.id, [{ op: 'update', id: jane!.id, rev: 1, lines: ['Old tab'] }])
+    expect(stale.status).toBe(409)
+    expect((await stale.json() as ListBody).list).toEqual(before.list)
+    const merged = await patchList(cookie, list.id, [{ op: 'update', id: john!.id, rev: 1, include: true }])
+    expect((await merged.json() as ListBody).list.entries.map((entry) => [entry.lines[0], entry.include])).toEqual([['Jane 44', true], ['John', true]])
+  })
+
   it('copies a list for anyone who can see it, owned by the copier', async () => {
     const list = await createList(await sessionFor())
     await share(list.id, '7', 'viewer')
@@ -774,6 +845,32 @@ describe('saved lists', () => {
     expect((await patchList(cookie, list.id, [{ op: 'nope' }])).status).toBe(422)
   })
 
+  it('stops reading a body without a declared length once it is past the cap', async () => {
+    const send = (chunks: Uint8Array[]) => {
+      let read = 0
+      let cancelled = false
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks[read]
+          read += 1
+          if (chunk) controller.enqueue(chunk)
+          else controller.close()
+        },
+        cancel() {
+          cancelled = true
+        },
+      }, { highWaterMark: 0 })
+      const request = new Request(`${APP}/api/lists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit)
+      return { result: readJson(request), state: () => ({ read, cancelled }) }
+    }
+    const large = send(Array.from({ length: 100 }, () => new Uint8Array(MAX_BODY_BYTES / 2)))
+    await expect(large.result).rejects.toMatchObject({ status: 413, code: 'too_large' })
+    expect(large.state()).toEqual({ read: 3, cancelled: true })
+    // A character split between two chunks survives.
+    const bytes = new TextEncoder().encode('{"name":"é"}')
+    expect(await send([bytes.slice(0, 10), bytes.slice(10)]).result).toEqual({ name: 'é' })
+  })
+
   it('caps how many lists one person owns', async () => {
     const cookie = await sessionFor()
     const db = env.DB as unknown as { raw: { prepare: (sql: string) => { run: (...v: unknown[]) => unknown } } }
@@ -832,6 +929,42 @@ describe('sharing', () => {
     const opened = await call(`/api/lists/${list.id}`, { cookie: await as('7') })
     expect(opened.status).toBe(200)
     expect(await opened.json()).toMatchObject({ list: { role: 'viewer' } })
+  })
+
+  it('asks the provider again before claiming for an earlier sign-in, and only when a share waits', async () => {
+    const list = await createList(await owner())
+    await addMember(await owner(), list.id, { email: 'p7@example.test' })
+    const member = await as('7')
+    const checks = () => provider.calls.filter((made) => made.endsWith('/identity-status')).length
+    const waiting = async () => (await env.DB.prepare('SELECT subject FROM list_members').first<{ subject: string | null }>())!.subject === null
+    const holdsNothing = async () => {
+      const index = await call('/api/lists', { cookie: member })
+      expect(index.status).toBe(200)
+      expect(await index.json()).toEqual({ lists: [] })
+      expect((await call(`/api/lists/${list.id}`, { cookie: member })).status).toBe(404)
+      expect(await waiting()).toBe(true)
+    }
+
+    // The address went to someone else, which raised the credential generation.
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 2, recovery_epoch: 1 }
+    await holdsNothing()
+    provider.status = { contract_version: 1, active: false, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    await holdsNothing()
+    provider.status = 'down'
+    await holdsNothing()
+
+    const allowed = env.SUBJECT_LIMIT
+    env.SUBJECT_LIMIT = { limit: async () => ({ success: false }) } as unknown as RateLimit
+    await as('7')
+    const before = checks()
+    await holdsNothing()
+    expect(checks()).toBe(before)
+    env.SUBJECT_LIMIT = allowed
+
+    expect(await (await call('/api/lists', { cookie: member })).json()).toMatchObject({ lists: [{ id: list.id }] })
+    expect(checks()).toBe(before + 1)
+    await call('/api/lists', { cookie: member })
+    expect(checks()).toBe(before + 1)
   })
 
   it('claims shares at sign-in, but never for the owner or someone already a member', async () => {
@@ -1408,6 +1541,20 @@ describe('agent access (OAuth and MCP)', () => {
     expect((await tool(accessToken, 'lists_remove_member', { id, memberId })).structuredContent).toMatchObject({ removed: true })
   })
 
+  it('claims a waiting share only while the provider still vouches for the connection', async () => {
+    const { accessToken } = await connect(['lists:read'])
+    const previous = provider.status
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const { id } = await createList(await sessionFor({ sub: '7', cv: 1, email: 'sam@example.test' }))
+    await env.DB.prepare("INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES (?, ?, 'jane@example.test', NULL, 'viewer', '7', 'now')").bind(crypto.randomUUID(), id).run()
+
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 4, recovery_epoch: 1 }
+    expect((await tool(accessToken, 'lists_list', {})).structuredContent).toEqual({ lists: [] })
+    expect((await tool(accessToken, 'lists_get', { id })).isError).toBe(true)
+    provider.status = previous
+    expect((await tool(accessToken, 'lists_get', { id })).structuredContent).toMatchObject({ role: 'viewer' })
+  })
+
   it('shares only with the sharing permission', async () => {
     const { accessToken } = await connect(['lists:read', 'lists:write', 'lists:share'])
     const list = (await tool(accessToken, 'lists_create', { name: 'Shared' })).structuredContent!
@@ -1445,6 +1592,21 @@ describe('agent access (OAuth and MCP)', () => {
     // KV revocations can take up to a minute to reach every location; the person check cannot.
     await env.DB.prepare('DELETE FROM people WHERE subject = ?').bind('42').run()
     expect((await mcp(accessToken, 'tools/list')).status).toBe(401)
+  })
+
+  it('counts an assistant\'s changes against the same per-person limit, but not its reads', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const keys: string[] = []
+    env.SUBJECT_LIMIT = { limit: async ({ key }: { key: string }) => {
+      keys.push(key)
+      return { success: false }
+    } } as unknown as RateLimit
+    const refused = await tool(accessToken, 'lists_create', { name: 'x' })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toMatch(/Wait a minute/)
+    expect(keys).toEqual(['labelmerge:42'])
+    expect((await tool(accessToken, 'lists_list')).structuredContent).toEqual({ lists: [] })
+    expect(keys).toHaveLength(1)
   })
 
   it('rate-limits anonymous OAuth endpoints', async () => {

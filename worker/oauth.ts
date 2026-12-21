@@ -2,7 +2,7 @@ import { AuthorizationError, CimdFetchError, type ConsentDescription, type OAuth
 
 import { type Env, providerConfig } from './env'
 import { error } from './http'
-import { identityStatus } from './provider'
+import { identityStatus, stillVouched } from './provider'
 import { authenticate } from './session'
 
 /**
@@ -91,7 +91,7 @@ async function recheckIdentity(env: Env, props: AgentProps): Promise<void> {
   } catch {
     throw new OAuthError('temporarily_unavailable', { description: 'The sign-in service cannot be reached right now.', statusCode: 503 })
   }
-  if (!status.active || status.subject !== props.sub || status.credentialVersion !== props.cv || status.recoveryEpoch > props.re) {
+  if (!stillVouched(status, props)) {
     // invalid_grant also revokes the grant.
     throw new OAuthError('invalid_grant', { description: 'This account must connect again.' })
   }
@@ -200,6 +200,12 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
   }
   // Every authorization checks the account with the provider, as a write does on the website.
   const auth = await authenticate(request, env, config, true)
+  if (auth.kind === 'limited') {
+    const limited = problem('Too many requests. Try again in a minute.', 429)
+    limited.headers.set('Retry-After', '60')
+
+    return limited
+  }
   if (auth.kind === 'unavailable') {
     return problem('The sign-in service cannot be reached right now. Try again in a minute.', 503)
   }

@@ -1,6 +1,8 @@
-import type { InvitationConfig } from './env'
+import { type Env, type InvitationConfig, providerConfig } from './env'
 import { BadRequest, json } from './http'
 import { InvitationError, invitationErrorResponse, invite, revokeUnshared } from './invitations'
+import { type SignedInAs, identityStatus, stillVouched } from './provider'
+import { overSubjectLimit } from './session'
 import { access } from './store'
 
 export const MAX_MEMBERS = 25
@@ -71,6 +73,38 @@ export async function claimShares(db: D1Database, subject: string, email: string
     .run()
   // Whoever was invited at this address has arrived; the invitation has nothing left to do.
   await db.prepare('DELETE FROM invitations WHERE email = ?').bind(email.toLowerCase()).run()
+}
+
+/**
+ * Claim shares for someone who signed in earlier. Their address may have gone to someone else since,
+ * and a claim is permanent, so when a share is waiting the provider is asked again first. Without a
+ * yes the share keeps waiting and the person still sees the lists they already have.
+ */
+export async function claimWaitingShares(env: Env, person: SignedInAs & { email: string, ev: boolean }): Promise<void> {
+  if (!person.ev || person.email === '') {
+    return
+  }
+  const waiting = await env.DB
+    .prepare(`SELECT 1 FROM list_members
+      WHERE subject IS NULL AND email = ?2
+        AND list_id NOT IN (SELECT id FROM lists WHERE owner_subject = ?1)
+        AND list_id NOT IN (SELECT list_id FROM list_members WHERE subject = ?1)
+      LIMIT 1`)
+    .bind(person.sub, person.email.toLowerCase())
+    .first()
+  const config = providerConfig(env)
+  if (!waiting || !config || await overSubjectLimit(env, person.sub)) {
+    return
+  }
+  try {
+    if (!stillVouched(await identityStatus(config, person.sub), person)) {
+      return
+    }
+  } catch (cause) {
+    console.warn('identity status check failed', cause instanceof Error ? cause.message : 'unknown')
+    return
+  }
+  await claimShares(env.DB, person.sub, person.email, person.ev)
 }
 
 async function ownedList(db: D1Database, id: string, subject: string): Promise<Response | null> {

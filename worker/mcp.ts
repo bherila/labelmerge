@@ -14,7 +14,8 @@ import { BadRequest } from './http'
 import { pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import * as members from './members'
-import { type AgentProps, SCOPES, type Scope, appOrigin, isScope } from './oauth'
+import { type AgentProps, BASE_SCOPE, SCOPES, type Scope, appOrigin, isScope } from './oauth'
+import { overSubjectLimit } from './session'
 import { personExists } from './store'
 
 /**
@@ -173,7 +174,7 @@ export const TOOLS = [
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (_input, { env, props, origin }) => {
-      await members.claimShares(env.DB, props.sub, props.email, props.ev)
+      await members.claimWaitingShares(env, props)
       const data = await body(await lists.index(env.DB, props.sub))
       return { lists: (data.lists as (Json & { id: string })[]).map((list) => ({ ...list, ...links(origin, list.id) })) }
     },
@@ -188,7 +189,7 @@ export const TOOLS = [
     run: async ({ id }, { env, props, origin }) => {
       let response = await lists.show(env.DB, props.sub, id)
       if (response.status === 404 && props.ev) {
-        await members.claimShares(env.DB, props.sub, props.email, props.ev)
+        await members.claimWaitingShares(env, props)
         response = await lists.show(env.DB, props.sub, id)
       }
       return shapeList(origin, await body(response))
@@ -388,6 +389,9 @@ function server(context: Context): McpServer {
     }
     mcp.registerTool(entry.name, { title: entry.title, description: entry.description, inputSchema: entry.input, annotations: { title: entry.title, ...entry.annotations } }, async (input: unknown) => {
       try {
+        if (entry.scope !== BASE_SCOPE && await overSubjectLimit(context.env, context.props.sub)) {
+          return failure('Too many changes in a short time, so this one was not made. Wait a minute, then try again.')
+        }
         return result(await (entry.run as Handler<unknown>)(input, context))
       } catch (cause) {
         if (cause instanceof ToolError || cause instanceof BadRequest) {
