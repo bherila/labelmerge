@@ -102,6 +102,8 @@ When supplied, the issuer must always match.
 The signed session cookie carries the provider subject, credential generation and recovery
 epoch. The Worker checks the account with the provider every five minutes on reads and
 before every write. A disabled, reset, deleted or rolled-back identity ends the session.
+It also asks again before giving an earlier sign-in, or an assistant, a share that waits for
+their address: the address may belong to someone else by then, and a claimed share stays claimed.
 Those checks are a budget shared by everyone, so `SUBJECT_LIMIT` allows each person 100 a
 minute, counting an assistant's changes too. Past it the website answers 429 before asking the
 provider; the editor keeps unsaved changes and waits for **Try again**.

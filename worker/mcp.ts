@@ -174,7 +174,7 @@ export const TOOLS = [
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async (_input, { env, props, origin }) => {
-      await members.claimShares(env.DB, props.sub, props.email, props.ev)
+      await members.claimWaitingShares(env, props)
       const data = await body(await lists.index(env.DB, props.sub))
       return { lists: (data.lists as (Json & { id: string })[]).map((list) => ({ ...list, ...links(origin, list.id) })) }
     },
@@ -189,7 +189,7 @@ export const TOOLS = [
     run: async ({ id }, { env, props, origin }) => {
       let response = await lists.show(env.DB, props.sub, id)
       if (response.status === 404 && props.ev) {
-        await members.claimShares(env.DB, props.sub, props.email, props.ev)
+        await members.claimWaitingShares(env, props)
         response = await lists.show(env.DB, props.sub, id)
       }
       return shapeList(origin, await body(response))

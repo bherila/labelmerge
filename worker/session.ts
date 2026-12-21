@@ -1,7 +1,7 @@
 import { seal, unseal } from './crypto'
 import { type Env, type ProviderConfig, sessionSecret } from './env'
 import { clearCookie, cookie, readCookie } from './http'
-import { type ApplicationLink, type ProviderIdentity, identityStatus } from './provider'
+import { type ApplicationLink, type ProviderIdentity, identityStatus, stillVouched } from './provider'
 
 export const SESSION_COOKIE = '__Host-labelmerge_session'
 export const STATUS_COOKIE = '__Host-labelmerge_status'
@@ -140,8 +140,7 @@ export async function authenticate(request: Request, env: Env, config: ProviderC
     return { kind: 'unavailable' }
   }
 
-  const valid = status.active && status.subject === session.sub && status.credentialVersion === session.cv && status.recoveryEpoch <= session.re
-  if (!valid) {
+  if (!stillVouched(status, session)) {
     return { kind: 'anonymous', setCookie: clearCookie(SESSION_COOKIE) }
   }
 

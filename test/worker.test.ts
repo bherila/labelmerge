@@ -931,6 +931,42 @@ describe('sharing', () => {
     expect(await opened.json()).toMatchObject({ list: { role: 'viewer' } })
   })
 
+  it('asks the provider again before claiming for an earlier sign-in, and only when a share waits', async () => {
+    const list = await createList(await owner())
+    await addMember(await owner(), list.id, { email: 'p7@example.test' })
+    const member = await as('7')
+    const checks = () => provider.calls.filter((made) => made.endsWith('/identity-status')).length
+    const waiting = async () => (await env.DB.prepare('SELECT subject FROM list_members').first<{ subject: string | null }>())!.subject === null
+    const holdsNothing = async () => {
+      const index = await call('/api/lists', { cookie: member })
+      expect(index.status).toBe(200)
+      expect(await index.json()).toEqual({ lists: [] })
+      expect((await call(`/api/lists/${list.id}`, { cookie: member })).status).toBe(404)
+      expect(await waiting()).toBe(true)
+    }
+
+    // The address went to someone else, which raised the credential generation.
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 2, recovery_epoch: 1 }
+    await holdsNothing()
+    provider.status = { contract_version: 1, active: false, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    await holdsNothing()
+    provider.status = 'down'
+    await holdsNothing()
+
+    const allowed = env.SUBJECT_LIMIT
+    env.SUBJECT_LIMIT = { limit: async () => ({ success: false }) } as unknown as RateLimit
+    await as('7')
+    const before = checks()
+    await holdsNothing()
+    expect(checks()).toBe(before)
+    env.SUBJECT_LIMIT = allowed
+
+    expect(await (await call('/api/lists', { cookie: member })).json()).toMatchObject({ lists: [{ id: list.id }] })
+    expect(checks()).toBe(before + 1)
+    await call('/api/lists', { cookie: member })
+    expect(checks()).toBe(before + 1)
+  })
+
   it('claims shares at sign-in, but never for the owner or someone already a member', async () => {
     provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
     const theirs = await createList(await as('7'))
@@ -1503,6 +1539,20 @@ describe('agent access (OAuth and MCP)', () => {
     await env.DB.prepare("INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES (?, ?, 'jane@example.test', '42', 'viewer', '7', 'now')").bind(memberId, id).run()
     expect((await tool(accessToken, 'lists_get', { id })).structuredContent).toMatchObject({ membershipId: memberId })
     expect((await tool(accessToken, 'lists_remove_member', { id, memberId })).structuredContent).toMatchObject({ removed: true })
+  })
+
+  it('claims a waiting share only while the provider still vouches for the connection', async () => {
+    const { accessToken } = await connect(['lists:read'])
+    const previous = provider.status
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const { id } = await createList(await sessionFor({ sub: '7', cv: 1, email: 'sam@example.test' }))
+    await env.DB.prepare("INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at) VALUES (?, ?, 'jane@example.test', NULL, 'viewer', '7', 'now')").bind(crypto.randomUUID(), id).run()
+
+    provider.status = { contract_version: 1, active: true, subject: '42', credential_version: 4, recovery_epoch: 1 }
+    expect((await tool(accessToken, 'lists_list', {})).structuredContent).toEqual({ lists: [] })
+    expect((await tool(accessToken, 'lists_get', { id })).isError).toBe(true)
+    provider.status = previous
+    expect((await tool(accessToken, 'lists_get', { id })).structuredContent).toMatchObject({ role: 'viewer' })
   })
 
   it('shares only with the sharing permission', async () => {

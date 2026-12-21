@@ -2,7 +2,7 @@ import { AuthorizationError, CimdFetchError, type ConsentDescription, type OAuth
 
 import { type Env, providerConfig } from './env'
 import { error } from './http'
-import { identityStatus } from './provider'
+import { identityStatus, stillVouched } from './provider'
 import { authenticate } from './session'
 
 /**
@@ -91,7 +91,7 @@ async function recheckIdentity(env: Env, props: AgentProps): Promise<void> {
   } catch {
     throw new OAuthError('temporarily_unavailable', { description: 'The sign-in service cannot be reached right now.', statusCode: 503 })
   }
-  if (!status.active || status.subject !== props.sub || status.credentialVersion !== props.cv || status.recoveryEpoch > props.re) {
+  if (!stillVouched(status, props)) {
     // invalid_grant also revokes the grant.
     throw new OAuthError('invalid_grant', { description: 'This account must connect again.' })
   }

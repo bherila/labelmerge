@@ -82,7 +82,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const invitation = match?.[4] === '/invitation'
   const invitations = invitationConfig(env)
   // Shares made to this person's verified address become theirs when they look at their lists.
-  const claim = () => members.claimShares(env.DB, subject, email, ev)
+  const claim = () => members.claimWaitingShares(env, auth.session)
 
   let response: Response
   if (path === '/api/invitations') {
