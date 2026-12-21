@@ -22,7 +22,8 @@ jobs:
   deploy:
     name: Deploy to Cloudflare
     needs: check
-    if: vars.DEPLOY_ENABLED == 'true'
+    # A manual run can name any branch; only main may reach the production credentials.
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     environment:
