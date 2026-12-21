@@ -14,7 +14,8 @@ import { BadRequest } from './http'
 import { pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import * as members from './members'
-import { type AgentProps, SCOPES, type Scope, appOrigin, isScope } from './oauth'
+import { type AgentProps, BASE_SCOPE, SCOPES, type Scope, appOrigin, isScope } from './oauth'
+import { overSubjectLimit } from './session'
 import { personExists } from './store'
 
 /**
@@ -388,6 +389,9 @@ function server(context: Context): McpServer {
     }
     mcp.registerTool(entry.name, { title: entry.title, description: entry.description, inputSchema: entry.input, annotations: { title: entry.title, ...entry.annotations } }, async (input: unknown) => {
       try {
+        if (entry.scope !== BASE_SCOPE && await overSubjectLimit(context.env, context.props.sub)) {
+          return failure('Too many changes in a short time, so this one was not made. Wait a minute, then try again.')
+        }
         return result(await (entry.run as Handler<unknown>)(input, context))
       } catch (cause) {
         if (cause instanceof ToolError || cause instanceof BadRequest) {

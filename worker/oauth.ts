@@ -200,6 +200,12 @@ export async function authorize(request: Request, env: OAuthEnv): Promise<Respon
   }
   // Every authorization checks the account with the provider, as a write does on the website.
   const auth = await authenticate(request, env, config, true)
+  if (auth.kind === 'limited') {
+    const limited = problem('Too many requests. Try again in a minute.', 429)
+    limited.headers.set('Retry-After', '60')
+
+    return limited
+  }
   if (auth.kind === 'unavailable') {
     return problem('The sign-in service cannot be reached right now. Try again in a minute.', 503)
   }

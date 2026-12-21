@@ -56,6 +56,7 @@ function makeEnv(): Env {
     ASSETS: { fetch: async () => new Response('asset') } as unknown as Fetcher,
     OAUTH_KV: fakeKV(),
     OAUTH_LIMIT: { limit: async () => ({ success: true }) } as unknown as RateLimit,
+    SUBJECT_LIMIT: { limit: async () => ({ success: true }) } as unknown as RateLimit,
     OAUTH_ISSUER: ISSUER,
     OAUTH_CLIENT_ID: 'client-1',
     OAUTH_CLIENT_SECRET: 'secret-1',
@@ -586,6 +587,33 @@ describe('provider status', () => {
     const response = await call('/api/lists', { method: 'POST', cookie: await sessionFor(), body: JSON.stringify({ name: 'x', entries: [] }) })
     expect(response.status).toBe(401)
     expect(provider.calls).toEqual(['POST /api/reconciliation/identity-status'])
+  })
+
+  it('refuses one person\'s excess changes before asking the provider, and leaves reads and others alone', async () => {
+    const keys: string[] = []
+    env.SUBJECT_LIMIT = { limit: async ({ key }: { key: string }) => {
+      keys.push(key)
+      return { success: key !== 'labelmerge:42' }
+    } } as unknown as RateLimit
+    const write = (cookie: string) => call('/api/lists', { method: 'POST', cookie, body: JSON.stringify({ name: 'x' }) })
+    const cookie = await sessionFor()
+    const refused = await write(cookie)
+    expect(refused.status).toBe(429)
+    expect(refused.headers.get('Retry-After')).toBe('60')
+    expect(await refused.json()).toEqual({ error: 'rate_limited', message: 'Too many requests. Try again in a minute.' })
+    expect((await call('/oauth/authorize', { cookie })).status).toBe(429)
+    expect(provider.calls).toEqual([])
+    expect((await call('/api/lists', { cookie })).status).toBe(200)
+    // A read costs a status check too once its last answer is stale.
+    expect((await call('/api/me', { cookie: await sessionFor({ chk: 0 }) })).status).toBe(429)
+    expect(provider.calls).toEqual([])
+
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    expect((await write(await sessionFor({ sub: '7', cv: 1 }))).status).toBe(201)
+    // Only a verified cookie names a subject to count.
+    keys.length = 0
+    expect((await write('__Host-labelmerge_session=forged')).status).toBe(401)
+    expect(keys).toEqual([])
   })
 
   it('ignores a session cookie signed with another key or for another purpose', async () => {
@@ -1445,6 +1473,21 @@ describe('agent access (OAuth and MCP)', () => {
     // KV revocations can take up to a minute to reach every location; the person check cannot.
     await env.DB.prepare('DELETE FROM people WHERE subject = ?').bind('42').run()
     expect((await mcp(accessToken, 'tools/list')).status).toBe(401)
+  })
+
+  it('counts an assistant\'s changes against the same per-person limit, but not its reads', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const keys: string[] = []
+    env.SUBJECT_LIMIT = { limit: async ({ key }: { key: string }) => {
+      keys.push(key)
+      return { success: false }
+    } } as unknown as RateLimit
+    const refused = await tool(accessToken, 'lists_create', { name: 'x' })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toMatch(/Wait a minute/)
+    expect(keys).toEqual(['labelmerge:42'])
+    expect((await tool(accessToken, 'lists_list')).structuredContent).toEqual({ lists: [] })
+    expect(keys).toHaveLength(1)
   })
 
   it('rate-limits anonymous OAuth endpoints', async () => {

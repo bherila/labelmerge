@@ -34,6 +34,10 @@ export function error(status: number, code: string, message: string, headers: He
   return json({ error: code, message }, status, headers)
 }
 
+export function rateLimited(): Response {
+  return error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { 'Retry-After': '60' })
+}
+
 export function redirect(location: string, cookies: string[] = []): Response {
   const headers = new Headers({ Location: location, 'Cache-Control': 'private, no-store' })
   for (const cookie of cookies) {

@@ -3,7 +3,7 @@ import { OAuthProvider } from '@cloudflare/workers-oauth-provider'
 import { applicationArtwork, applicationIcon } from './artwork'
 import { callback, login, logout } from './auth'
 import { type Env, invitationConfig, providerConfig } from './env'
-import { BadRequest, error, isSameOrigin, json, readJson, withSecurityHeaders } from './http'
+import { BadRequest, error, isSameOrigin, json, rateLimited, readJson, withSecurityHeaders } from './http'
 import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
@@ -34,6 +34,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 
   if ((path === '/api/me' || path === '/api/application-artwork') && method === 'GET') {
     const auth = await authenticate(request, env, config)
+    if (auth.kind === 'limited') {
+      return rateLimited()
+    }
     if (auth.kind === 'unavailable') {
       return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
     }
@@ -61,6 +64,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return error(403, 'cross_origin', 'Cross-site request refused.')
   }
   const auth = await authenticate(request, env, config, write)
+  if (auth.kind === 'limited') {
+    return rateLimited()
+  }
   if (auth.kind === 'unavailable') {
     return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
   }
@@ -172,7 +178,7 @@ function providerFor(env: Env): OAuthProvider<Env> {
 export default {
   async fetch(request, env, context): Promise<Response> {
     if (await overLimit(request, env)) {
-      return withSecurityHeaders(error(429, 'rate_limited', 'Too many requests. Try again in a minute.', { 'Retry-After': '60' }))
+      return withSecurityHeaders(rateLimited())
     }
 
     return withSecurityHeaders(await providerFor(env).fetch(request, env, context))

@@ -12,7 +12,9 @@ if (!id || !/^[0-9a-f]{32}$/.test(id) || worker.env.OAUTH_KV?.id !== id) {
 }
 assert.equal(worker.name, source.name)
 assert.equal(worker.env.DB.id, source.d1_databases[0].database_id)
-assert.deepEqual(worker.env.OAUTH_LIMIT.simple, source.ratelimits[0].simple)
+for (const limit of source.ratelimits) {
+  assert.deepEqual(worker.env[limit.name].simple, limit.simple)
+}
 assert.deepEqual(worker.triggers.map(t => t.schedule), source.triggers.crons)
 assert.deepEqual(worker.domains, source.routes.map(r => r.pattern))
 assert.deepEqual(worker.compatibilityFlags, source.compatibility_flags)
