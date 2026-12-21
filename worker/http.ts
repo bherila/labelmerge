@@ -104,10 +104,18 @@ export async function readJson(request: Request): Promise<unknown> {
   if (declared > MAX_BODY_BYTES) {
     throw new BadRequest('too_large', 'The request is too large.', 413)
   }
-  const text = await request.text()
-  if (text.length > MAX_BODY_BYTES) {
-    throw new BadRequest('too_large', 'The request is too large.', 413)
+  // Content-Length can be absent, so count the bytes too and stop reading once past the cap.
+  const decoder = new TextDecoder()
+  let text = ''
+  let size = 0
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength
+    if (size > MAX_BODY_BYTES) {
+      throw new BadRequest('too_large', 'The request is too large.', 413)
+    }
+    text += decoder.decode(chunk, { stream: true })
   }
+  text += decoder.decode()
   try {
     return JSON.parse(text) as unknown
   } catch {

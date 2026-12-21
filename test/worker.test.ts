@@ -5,7 +5,7 @@ import { type Entry, type Op, applyOps, normalizeListSettings } from '../src/lib
 import { signInReturnPath } from '../src/lib/signIn'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
-import { safeReturnPath } from '../worker/http'
+import { MAX_BODY_BYTES, readJson, safeReturnPath } from '../worker/http'
 import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
 import { pruneChanges } from '../worker/store'
@@ -843,6 +843,32 @@ describe('saved lists', () => {
     expect((await call('/api/lists', { method: 'POST', cookie, body: '{' })).status).toBe(422)
     const list = await createList(cookie)
     expect((await patchList(cookie, list.id, [{ op: 'nope' }])).status).toBe(422)
+  })
+
+  it('stops reading a body without a declared length once it is past the cap', async () => {
+    const send = (chunks: Uint8Array[]) => {
+      let read = 0
+      let cancelled = false
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = chunks[read]
+          read += 1
+          if (chunk) controller.enqueue(chunk)
+          else controller.close()
+        },
+        cancel() {
+          cancelled = true
+        },
+      }, { highWaterMark: 0 })
+      const request = new Request(`${APP}/api/lists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit)
+      return { result: readJson(request), state: () => ({ read, cancelled }) }
+    }
+    const large = send(Array.from({ length: 100 }, () => new Uint8Array(MAX_BODY_BYTES / 2)))
+    await expect(large.result).rejects.toMatchObject({ status: 413, code: 'too_large' })
+    expect(large.state()).toEqual({ read: 3, cancelled: true })
+    // A character split between two chunks survives.
+    const bytes = new TextEncoder().encode('{"name":"é"}')
+    expect(await send([bytes.slice(0, 10), bytes.slice(10)]).result).toEqual({ name: 'é' })
   })
 
   it('caps how many lists one person owns', async () => {
