@@ -10,6 +10,7 @@ import { mcpHandler } from './mcp'
 import * as members from './members'
 import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
 import { authenticate } from './session'
+import { pruneChanges } from './store'
 import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -186,5 +187,7 @@ export default {
 
   async scheduled(_controller, env, context): Promise<void> {
     context.waitUntil(reconcileTombstones(env))
+    // Separate, so it still runs when the identity provider cannot be reached.
+    context.waitUntil(pruneChanges(env.DB))
   },
 } satisfies ExportedHandler<Env>

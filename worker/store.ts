@@ -9,6 +9,8 @@ export const MAX_DOCUMENT_BYTES = 1_000_000
 /** A full copy of the entries is kept in the change log every this many versions. */
 export const SNAPSHOT_EVERY = 20
 const WRITE_ATTEMPTS = 3
+export const KEEP_CHANGES_DAYS = 90
+const PRUNE_ROWS_PER_RUN = 1000
 
 export interface ListRow {
   id: string
@@ -120,6 +122,26 @@ async function writeVersion(db: D1Database, row: ListRow, document: ListDocument
   ])
 
   return update?.meta.changes === 1
+}
+
+/**
+ * Delete changes older than the kept window. Nothing on the site reads the change log: people and
+ * assistants always get the whole list from `lists`, and edits merge against the revisions there.
+ * The log is kept so an operator can rebuild an earlier version, so each list keeps its newest
+ * full copy from before the window and everything after it. A backlog is cleared over several runs.
+ */
+export async function pruneChanges(db: D1Database, maxRows = PRUNE_ROWS_PER_RUN): Promise<number> {
+  const cutoff = new Date(Date.now() - KEEP_CHANGES_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const { meta } = await db
+    .prepare(`DELETE FROM list_changes WHERE rowid IN (
+        SELECT c.rowid
+        FROM (SELECT list_id, MAX(version) AS version FROM list_changes WHERE snapshot IS NOT NULL AND at < ?1 GROUP BY list_id) kept
+        JOIN list_changes c ON c.list_id = kept.list_id AND c.version < kept.version
+        LIMIT ?2)`)
+    .bind(cutoff, maxRows)
+    .run()
+
+  return meta.changes
 }
 
 export interface NewEntry {
