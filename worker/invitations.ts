@@ -31,8 +31,9 @@ export interface Authority {
   /** May send a new invitation now. */
   allowed: boolean
   /**
-   * May resend one already sent: the access list lets them invite, even with no allowance left,
-   * since a resend spends none.
+   * May ask to resend one already sent: the access list lets them invite, even with no allowance
+   * left. A resend spends none, unless the provider gave the invitation back when it expired; it
+   * then refuses with `invite_allowance_spent` itself.
    */
   mayResend: boolean
   /** Null when the inviter's invitations are not limited. */
@@ -239,8 +240,9 @@ async function revoke(config: InvitationConfig, subject: string, id: number): Pr
 
 /**
  * Invite an address the owner has shared with. An earlier invitation to it is resent (a new link,
- * the old one stops working, no allowance spent); otherwise the provider makes a new one, which
- * supersedes any other pending invitation to that address.
+ * the old one stops working; it spends an invitation only if the provider gave that one back when it
+ * expired); otherwise the provider makes a new one, which supersedes any other pending invitation
+ * to that address.
  */
 export async function invite(db: D1Database, config: InvitationConfig, subject: string, email: string): Promise<Issued> {
   // Without invite rules the provider leaves the decision to the application, and labelmerge has

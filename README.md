@@ -143,11 +143,13 @@ invite them, using the provider's application-requested admission invitations:
   for people they allow, within any allowance they set. Without such entries the option is hidden.
   Only a list's owner can invite, and only someone the list is shared with who has not signed in.
 - The provider sends the email. Its link is single-use, works only for the invited address and
-  expires in seven days. labelmerge shows it once to the owner who asked (to send themselves if the
+  expires in seven days unless the provider sets another period for labelmerge. labelmerge shows it once to the owner who asked (to send themselves if the
   email could not be sent) and never stores, logs or gives it to an AI assistant.
 - Accepting admits the person to labelmerge only, with no roles; creating an account that way
   needs a code emailed to the invited address. Their first sign-in claims the list as for any share.
 - Inviting an address again resends the same invitation (a new link; the old one stops working).
+  That uses none of the owner's invitations, unless the provider returned the invitation when it
+  expired.
   Removing the last pending share to an address, or deleting the list, revokes its invitation.
 
 ## Develop

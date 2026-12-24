@@ -1134,7 +1134,7 @@ describe('invitations', () => {
     expect(await (await resend()).json()).toMatchObject({ error: 'already_joined' })
   })
 
-  it('still resends an invitation once the allowance is spent, since a resend spends none', async () => {
+  it('still resends an invitation once the allowance is spent, since a resend normally spends none', async () => {
     enable()
     const list = await createList(await owner())
     const { members } = await (await shareWith(list.id, 'a@example.test')).json() as Change
@@ -1147,6 +1147,13 @@ describe('invitations', () => {
     const refused = await resend()
     expect(refused.status).toBe(403)
     expect(await refused.json()).toMatchObject({ error: 'invite_allowance_spent' })
+    expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toHaveLength(1)
+
+    // Nor can one the provider gave back when it expired be sent again: that spends one too.
+    provider.invitations.issued.get(1)!.status = 'pending'
+    provider.invitations.refuse = { status: 403, error: 'invite_allowance_spent' }
+    expect(await (await resend()).json()).toMatchObject({ error: 'invite_allowance_spent', message: 'You have no invitations left.' })
+    provider.invitations.refuse = null
     expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toHaveLength(1)
 
     // Without permission to invite at all, not even a resend.
