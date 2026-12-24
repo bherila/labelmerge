@@ -1,4 +1,4 @@
-import { ArrowRight, FileUp, PencilRuler, Printer, Rows3 } from 'lucide-react'
+import { FileUp, PencilRuler, Printer, Rows3 } from 'lucide-react'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 
@@ -10,7 +10,6 @@ import { parseLabels } from '../lib/parser'
 import { QUICK_LINK_PREFIX, quickLinkHash } from '../lib/quickLink'
 
 const SOURCE = 'https://github.com/bherila/labelmerge'
-const AUTHOR = { site: 'https://bherila.net', github: 'https://github.com/bherila', linkedin: 'https://www.linkedin.com/in/bherila' }
 
 const SAMPLE = [
   ['Jane Doe', '123 Main St', 'Springfield, IL 62701'],
@@ -106,22 +105,6 @@ export function Home() {
             </div>
           ))}
         </dl>
-      </section>
-
-      <section aria-labelledby="author-heading" className="rounded-xl bg-slate-900 p-6 text-slate-100 sm:p-10 dark:bg-slate-900 dark:ring-1 dark:ring-slate-800">
-        <h2 id="author-heading" className="text-2xl font-semibold tracking-tight">Made by Ben Herila</h2>
-        <p className="mt-3 max-w-2xl text-slate-300">
-          I’m an engineering leader and former startup founder and CTO, and I still like building useful things from start
-          to finish. labelmerge is one of my personal projects. My site has the others, how I work with AI agents, and my resume.
-        </p>
-        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm font-medium">
-          <a href={AUTHOR.site} {...external} className="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-slate-900 hover:bg-slate-200">
-            See more of my work
-            <ArrowRight className="size-4" aria-hidden />
-          </a>
-          <a href={AUTHOR.github} {...external} className="underline underline-offset-2 hover:no-underline">GitHub</a>
-          <a href={AUTHOR.linkedin} {...external} className="underline underline-offset-2 hover:no-underline">LinkedIn</a>
-        </div>
       </section>
     </main>
   )
