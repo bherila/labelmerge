@@ -1,0 +1,163 @@
+/// <reference lib="dom" />
+import { readFile } from 'node:fs/promises'
+
+import { type Page, expect, test } from '@playwright/test'
+import { PDFDocument } from 'pdf-lib'
+
+const guest = { user: null, signInAvailable: true }
+const member = { user: { name: 'Example Person', email: 'person@example.test', subject: 'example' }, signInAvailable: true }
+const ID = '00000000-0000-4000-8000-000000000001'
+
+/** With the site's own content security policy, which the test server does not send: it decides which renderers can run. */
+async function open(page: Page, me: unknown) {
+  const policy = /Content-Security-Policy: (.*)/.exec(await readFile('public/_headers', 'utf8'))![1]!.replace('; upgrade-insecure-requests', '')
+  await page.route('http://127.0.0.1:4179/', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': policy } })
+  })
+  await page.route('**/api/me', (route) => route.fulfill({ json: me }))
+  await page.goto('/')
+}
+
+async function download(page: Page, name: string) {
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name }).click()])
+
+  return { name: file.suggestedFilename(), bytes: await readFile(await file.path()) }
+}
+
+/** Share of a canvas that is dark, to tell a drawn label from a blank one. */
+function ink(page: Page, label: string): Promise<number> {
+  return page.getByRole('img', { name: label, exact: true }).evaluate((element) => {
+    const canvas = element as HTMLCanvasElement
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+    let dark = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3]! > 0 && data[i]! < 128) dark += 1
+    }
+    return dark / (canvas.width * canvas.height)
+  })
+}
+
+test('an address list prints as ZPL, with the preview drawn from it', async ({ page }) => {
+  await open(page, guest)
+  await page.locator('#addresses').fill('Jane Doe\n1 Main St\n\nJohn Roe\n2 Oak Ave')
+  await page.getByRole('combobox', { name: /^Labels/ }).selectOption('thermal-4x2')
+  await expect.poll(() => ink(page, 'Preview of label 2')).toBeGreaterThan(0.001)
+  await page.getByLabel('Printer resolution').selectOption('12')
+  await expect(page.getByRole('img', { name: 'Preview of label 1', exact: true })).toHaveJSProperty('width', 1219)
+
+  const zpl = await download(page, 'Download ZPL')
+  expect(zpl.name).toBe('labels-thermal-4x2.zpl')
+  expect(zpl.bytes.toString().match(/\^XA/g)).toHaveLength(2)
+  expect(zpl.bytes.toString()).toContain('^FDJane Doe^FS')
+  const pdf = await PDFDocument.load((await download(page, 'Download PDF')).bytes)
+  expect(pdf.getPageCount()).toBe(2)
+  expect(pdf.getPage(0).getSize()).toEqual({ width: 288, height: 144 })
+})
+
+test('a guest designs a label by hand and keeps it through signing in', async ({ page }) => {
+  await open(page, guest)
+  await page.getByRole('link', { name: 'Single labels' }).click()
+  await page.getByRole('button', { name: 'a storage box label' }).click()
+  await page.getByLabel('Label name').fill('Garage 1')
+  const canvas = page.getByRole('region', { name: 'Label', exact: true }).last()
+  const title = canvas.getByRole('button', { name: 'Text: BOX 1' })
+  await title.click()
+  await page.getByRole('textbox', { name: /^Text/ }).fill('CAMP')
+  const frame = canvas.getByRole('button', { name: 'Text: CAMP' })
+  await expect.poll(() => ink(page, 'Preview of the label')).toBeGreaterThan(0.005)
+
+  const before = (await frame.boundingBox())!
+  await page.mouse.move(before.x + 40, before.y + 20)
+  await page.mouse.down()
+  await page.mouse.move(before.x + 40, before.y + 120, { steps: 5 })
+  await page.mouse.up()
+  expect((await frame.boundingBox())!.y - before.y).toBeCloseTo(100, -1)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  expect((await frame.boundingBox())!.y).toBeCloseTo(before.y, 0)
+
+  const handle = (await frame.locator('[data-resize]').boundingBox())!
+  await page.mouse.move(handle.x + 5, handle.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(handle.x - 95, handle.y + 5, { steps: 5 })
+  await page.mouse.up()
+  expect(before.width - (await frame.boundingBox())!.width).toBeCloseTo(100, -1)
+
+  await page.getByRole('button', { name: 'QR code', exact: true }).click()
+  await page.getByLabel('QR code holds').fill('https://example.test/box/1')
+  const drawn = await ink(page, 'Preview of the label')
+  await page.getByLabel('QR code holds').fill('https://example.test/café/^~\\_')
+  await expect.poll(() => ink(page, 'Preview of the label')).not.toBe(drawn)
+  await expect(page.getByText('The preview could not be drawn')).toHaveCount(0)
+  await canvas.getByRole('button', { name: /^QR code/ }).press('ArrowRight')
+  await page.getByLabel('Copies').fill('2')
+  const zpl = await download(page, 'Download ZPL')
+  expect(zpl.name).toBe('garage-1.zpl')
+  expect(zpl.bytes.toString()).toContain('^FDCAMP^FS')
+  expect(zpl.bytes.toString()).toContain('^PQ2')
+  const pdf = await PDFDocument.load((await download(page, 'Download PDF')).bytes)
+  expect(pdf.getPage(0).getSize()).toEqual({ width: 288, height: 432 })
+
+  // The stub signs the person in and sends them back, as the Worker does.
+  await page.route('**/auth/login**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Identity provider</h1>' }))
+  await page.getByRole('link', { name: 'Sign in to save this label' }).click()
+  await expect(page.getByRole('heading', { name: 'Identity provider' })).toBeVisible()
+  expect(new URL(page.url()).searchParams.get('return')).toBe('/labels/new')
+  await open(page, member)
+  await page.getByRole('link', { name: 'Quick labels' }).waitFor()
+  await page.evaluate(() => { history.pushState(null, '', '/labels/new'); dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(page.getByLabel('Label name')).toHaveValue('Garage 1')
+  await expect(page.getByRole('list').getByRole('button', { name: 'Text: CAMP' })).toBeVisible()
+})
+
+test('a label is saved, reopened, and a save over a newer version is refused without losing work', async ({ page }) => {
+  let stored: { name: string, design: unknown, version: number } | null = null
+  const label = () => ({ label: { id: ID, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', ...stored } })
+  await page.route('**/api/labels', (route) => {
+    if (route.request().method() === 'POST') {
+      stored = { ...route.request().postDataJSON(), version: 1 }
+      return route.fulfill({ status: 201, json: label() })
+    }
+    return route.fulfill({ json: { labels: stored ? [{ id: ID, name: stored.name, width: 4, height: 6, updatedAt: '2026-01-01T00:00:00Z' }] : [] } })
+  })
+  let conflict = false
+  await page.route(`**/api/labels/${ID}`, (route) => {
+    if (route.request().method() !== 'PUT') return route.fulfill({ json: label() })
+    if (conflict) return route.fulfill({ status: 409, json: { error: 'conflict', message: 'This label was changed in another tab.' } })
+    const { version, ...body } = route.request().postDataJSON()
+    stored = { ...body, version: version + 1 }
+    return route.fulfill({ json: label() })
+  })
+  await open(page, member)
+  await page.getByRole('link', { name: 'Single labels' }).click()
+  await page.getByRole('link', { name: 'New label' }).click()
+  await page.getByRole('button', { name: 'an address label' }).click()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.getByLabel('Label name').fill('Return address')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/labels/${ID}$`))
+  await expect(page.getByText('Saved to your account.')).toBeVisible()
+
+  await page.getByLabel('Sideways (landscape)').check()
+  await expect(page.getByText('Changes not saved.')).toBeVisible()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Saved to your account.')).toBeVisible()
+  expect(stored).toMatchObject({ name: 'Return address', version: 2, design: { landscape: true } })
+
+  conflict = true
+  await page.getByLabel('Label name').fill('Mine')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save mine as a new label' })).toBeVisible()
+  await expect(page.getByLabel('Label name')).toHaveValue('Mine')
+
+  const leave = async (accept: boolean) => {
+    const answered = page.waitForEvent('dialog').then((dialog) => accept ? dialog.accept() : dialog.dismiss())
+    await page.getByRole('link', { name: 'All labels' }).click()
+    await answered
+  }
+  await leave(false)
+  await expect(page.getByLabel('Label name')).toHaveValue('Mine')
+  await leave(true)
+  await page.getByRole('link', { name: 'Return address' }).click()
+  await expect(page.getByLabel('Label name')).toHaveValue('Return address')
+})

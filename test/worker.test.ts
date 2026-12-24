@@ -1504,12 +1504,81 @@ describe('invitations', () => {
   })
 })
 
+const DESIGN = {
+  v: 1, width: 4, height: 6, landscape: false,
+  elements: [{ id: 'element-1', type: 'text', x: 0.2, y: 0.2, w: 3.6, text: 'Garage box 1', size: 36, align: 'left' }],
+}
+
+function saveLabel(cookie: string, body: Record<string, unknown> = {}): Promise<Response> {
+  return call('/api/labels', { method: 'POST', cookie, body: JSON.stringify({ name: 'Garage', design: DESIGN, ...body }) })
+}
+
+describe('saved labels', () => {
+  it('saves, lists, changes and deletes a label', async () => {
+    const cookie = await sessionFor()
+    const created = await saveLabel(cookie, { name: '  Garage   box ' })
+    expect(created.status).toBe(201)
+    const { label } = await created.json() as { label: { id: string, name: string, version: number, design: unknown } }
+    expect(label).toMatchObject({ name: 'Garage box', version: 1, design: DESIGN })
+
+    const design = { ...DESIGN, landscape: true }
+    const changed = await call(`/api/labels/${label.id}`, { method: 'PUT', cookie, body: JSON.stringify({ name: 'Attic', design, version: 1 }) })
+    expect(await changed.json()).toMatchObject({ label: { id: label.id, name: 'Attic', version: 2, design } })
+    expect(await (await call('/api/labels', { cookie })).json()).toMatchObject({ labels: [{ id: label.id, name: 'Attic', width: 4, height: 6 }] })
+
+    expect((await call(`/api/labels/${label.id}`, { method: 'DELETE', cookie })).status).toBe(204)
+    expect((await call(`/api/labels/${label.id}`, { cookie })).status).toBe(404)
+  })
+
+  it('refuses a save over a newer version and keeps the newer one', async () => {
+    const cookie = await sessionFor()
+    const { label } = await (await saveLabel(cookie)).json() as { label: { id: string } }
+    const put = (name: string) => call(`/api/labels/${label.id}`, { method: 'PUT', cookie, body: JSON.stringify({ name, design: DESIGN, version: 1 }) })
+    expect((await put('First')).status).toBe(200)
+    const stale = await put('Second')
+    expect(stale.status).toBe(409)
+    expect(await stale.json()).toMatchObject({ error: 'conflict' })
+    expect(await (await call(`/api/labels/${label.id}`, { cookie })).json()).toMatchObject({ label: { name: 'First', version: 2 } })
+  })
+
+  it('shows a label to nobody else, signed in or not', async () => {
+    const mine = await sessionFor()
+    const { label } = await (await saveLabel(mine)).json() as { label: { id: string } }
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const other = await sessionFor({ sub: '7', cv: 1 })
+    expect(await (await call('/api/labels', { cookie: other })).json()).toEqual({ labels: [] })
+    expect((await call(`/api/labels/${label.id}`, { cookie: other })).status).toBe(404)
+    expect((await call(`/api/labels/${label.id}`, { method: 'PUT', cookie: other, body: JSON.stringify({ name: 'Taken', design: DESIGN, version: 1 }) })).status).toBe(404)
+    expect((await call(`/api/labels/${label.id}`, { method: 'DELETE', cookie: other })).status).toBe(404)
+    expect((await call('/api/labels')).status).toBe(401)
+    expect((await env.DB.prepare('SELECT name FROM labels').all()).results).toEqual([{ name: 'Garage' }])
+  })
+
+  it('refuses writes from another site, unreadable designs and a missing name', async () => {
+    const cookie = await sessionFor()
+    expect((await call('/api/labels', { method: 'POST', cookie, headers: { Origin: 'https://evil.example.test' }, body: JSON.stringify({ name: 'x', design: DESIGN }) })).status).toBe(403)
+    expect((await saveLabel(cookie, { name: ' ' })).status).toBe(422)
+    expect((await saveLabel(cookie, { design: { ...DESIGN, width: 400 } })).status).toBe(422)
+    expect((await env.DB.prepare('SELECT id FROM labels').all()).results).toEqual([])
+  })
+
+  it('stops at the most labels one person can save', async () => {
+    const cookie = await sessionFor()
+    await env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+      INSERT INTO labels SELECT 'label-' || i, '42', 'x', '{}', 1, 'now', 'now' FROM n`).run()
+    const refused = await saveLabel(cookie)
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toMatchObject({ error: 'too_many_labels' })
+  })
+})
+
 describe('provider deletions', () => {
   it('removes the person\'s lists, memberships and name before acknowledging, and leaves others alone', async () => {
     const mine = await createList(await sessionFor())
     provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
     const theirs = await createList(await sessionFor({ sub: '7', cv: 1 }))
     await share(theirs.id, '42', 'editor')
+    await env.DB.prepare(`INSERT INTO labels VALUES ('a', '42', 'Mine', '{}', 1, 'now', 'now'), ('b', '7', 'Theirs', '{}', 1, 'now', 'now')`).run()
     await env.DB.prepare("INSERT INTO people (subject, name, email, email_verified, last_seen_at) VALUES ('42', 'Jane', 'jane@example.test', 1, 'now')").run()
 
     provider.tombstones = [{ id: 't-1', subject: '42' }]
@@ -1519,6 +1588,7 @@ describe('provider deletions', () => {
       (SELECT COUNT(*) FROM people) AS people`).first()
     expect(state).toEqual({ lists: theirs.id, members: 0, people: 0 })
     expect(mine.id).not.toBe(theirs.id)
+    expect((await env.DB.prepare('SELECT name FROM labels').all()).results).toEqual([{ name: 'Theirs' }])
   })
 
   it('does not acknowledge a deletion that failed here', async () => {

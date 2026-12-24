@@ -1,4 +1,5 @@
 import type { AppSwitcherConfig } from 'bwh-auth'
+import type { Design } from './design'
 import type { Entry, ListSettings, Op } from './entries'
 
 export interface Me {
@@ -88,6 +89,23 @@ export interface LinkMade {
   created: { url: string, expiresAt: string }
 }
 
+export interface LabelSummary {
+  id: string
+  name: string
+  width: number
+  height: number
+  updatedAt: string
+}
+
+export interface SavedLabel {
+  id: string
+  name: string
+  design: Design
+  version: number
+  createdAt: string
+  updatedAt: string
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly body: Record<string, unknown>) {
     super(message)
@@ -111,6 +129,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T
 }
 
+const label = (body: { label: SavedLabel }) => body.label
 const list = (body: { list: ListDetail }) => body.list
 
 export const api = {
@@ -139,4 +158,10 @@ export const api = {
     request<{ members: Member[] }>(`/api/lists/${id}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify({ role }) }).then((body) => body.members),
   unshare: (id: string, memberId: string) =>
     request<{ members: Member[] } | undefined>(`/api/lists/${id}/members/${memberId}`, { method: 'DELETE' }).then((body) => body?.members ?? []),
+  labels: () => request<{ labels: LabelSummary[] }>('/api/labels').then((body) => body.labels),
+  label: (id: string) => request<{ label: SavedLabel }>(`/api/labels/${id}`).then(label),
+  createLabel: (input: { name: string, design: Design }) => request<{ label: SavedLabel }>('/api/labels', { method: 'POST', body: JSON.stringify(input) }).then(label),
+  saveLabel: (id: string, input: { name: string, design: Design, version: number }) =>
+    request<{ label: SavedLabel }>(`/api/labels/${id}`, { method: 'PUT', body: JSON.stringify(input) }).then(label),
+  removeLabel: (id: string) => request<void>(`/api/labels/${id}`, { method: 'DELETE' }),
 }

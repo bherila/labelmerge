@@ -1,7 +1,11 @@
 import type { Job } from './layout'
 import type { LabelsPdf } from './pdf'
 
-export type PdfRequest = { type: 'labels', job: Job } | { type: 'calibration', sheet: string }
+export type PdfRequest =
+  | { type: 'labels', job: Job }
+  | { type: 'calibration', sheet: string }
+  /** A label already drawn as a PNG; width and height are the label's, in inches. */
+  | { type: 'image', png: Uint8Array, width: number, height: number }
 export type PdfResponse = LabelsPdf | { error: string }
 
 /** Each request owns its worker, so concurrent jobs cannot mix replies or retain addresses. */

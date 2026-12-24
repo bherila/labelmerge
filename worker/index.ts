@@ -5,6 +5,7 @@ import { callback, login, logout } from './auth'
 import { type Env, invitationConfig, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, rateLimited, readJson, withSecurityHeaders } from './http'
 import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
+import * as labels from './labels'
 import * as links from './links'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
@@ -16,6 +17,7 @@ import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/links(?:/(${UUID}))?|/members(?:/(${UUID})(/invitation)?)?)?$`)
+const LABEL_PATH = new RegExp(`^/api/labels/(${UUID})$`)
 const JOIN_PATH = /^\/api\/join\/([A-Za-z0-9-]{8,48})$/
 
 function withCookie(response: Response, setCookie: string | null): Response {
@@ -65,7 +67,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return success ? links.lookup(env, code) : rateLimited()
   }
 
-  if (!path.startsWith('/api/lists') && path !== '/api/invitations' && !code) {
+  const labelId = LABEL_PATH.exec(path)?.[1]
+  const labelPath = path === '/api/labels' || labelId !== undefined
+  if (!path.startsWith('/api/lists') && path !== '/api/invitations' && !labelPath && !code) {
     return error(404, 'not_found', 'Not found.')
   }
 
@@ -81,7 +85,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return error(503, 'provider_unavailable', 'The sign-in service cannot be reached right now.')
   }
   if (auth.kind === 'anonymous') {
-    return withCookie(error(401, 'unauthenticated', 'Sign in to use saved lists.'), auth.setCookie)
+    return withCookie(error(401, 'unauthenticated', `Sign in to use saved ${labelPath ? 'labels' : 'lists'}.`), auth.setCookie)
   }
   const { sub: subject, email, ev } = auth.session
   const match = LIST_PATH.exec(path)
@@ -99,6 +103,16 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     response = method === 'GET' ? await authorityResponse(invitations, subject) : error(405, 'method_not_allowed', 'Method not allowed.')
   } else if (code) {
     response = method === 'POST' ? await links.join(env, auth.session, code) : error(405, 'method_not_allowed', 'Method not allowed.')
+  } else if (path === '/api/labels' && method === 'GET') {
+    response = await labels.index(env.DB, subject)
+  } else if (path === '/api/labels' && method === 'POST') {
+    response = await labels.create(env.DB, subject, await readJson(request))
+  } else if (labelId && method === 'GET') {
+    response = await labels.show(env.DB, subject, labelId)
+  } else if (labelId && method === 'PUT') {
+    response = await labels.update(env.DB, subject, labelId, await readJson(request))
+  } else if (labelId && method === 'DELETE') {
+    response = await labels.destroy(env.DB, subject, labelId)
   } else if (path === '/api/lists' && method === 'GET') {
     await claim()
     response = await lists.index(env.DB, subject)
@@ -136,7 +150,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
       await links.revokeEnded(env.DB, invitations, subject)
     }
   } else {
-    response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')
+    response = path === '/api/lists' || labelPath || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')
   }
 
   return withCookie(response, auth.setCookie)

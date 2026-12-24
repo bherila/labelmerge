@@ -1,9 +1,13 @@
 import { Download, FileText, Printer } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { downloadPdf, openPdf } from '../lib/browser'
+import { downloadPdf, downloadZpl, fileBase, measureInBrowser, openPdf } from '../lib/browser'
 import type { Job } from '../lib/layout'
+import { useDensity } from '../lib/printer'
 import { renderPdf } from '../lib/renderPdf'
+import { sheetName, sheetSlug } from '../lib/sheets'
+import { jobZpl } from '../lib/zpl'
+import { ZplHelp } from './Thermal'
 import { button, primaryButton } from './ui'
 
 /**
@@ -17,15 +21,28 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   const [problem, setProblem] = useState<string | null>(null)
   const [warning, setWarning] = useState<string | null>(null)
   const sheet = job.settings.sheet
-  const base = name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 60) || 'labels'
+  const { thermal } = job.spec
+  const [density] = useDensity()
+  const base = `${fileBase(name)}-${sheetSlug(sheet)}`
 
   async function makePdf(): Promise<Uint8Array> {
     const result = await renderPdf({ type: 'labels', job })
     const count = result.replacedLabels.length
     setWarning(count === 0 ? null
-      : `Some characters can't be printed with the label font and were replaced with "?" (label${count === 1 ? '' : 's'} ${result.replacedLabels.slice(0, 10).join(', ')}${count > 10 ? '…' : ''}). Latin, Greek, Cyrillic and Vietnamese print; scripts such as Chinese, Japanese, Korean or Arabic do not yet.`)
+      : `Some characters can't be printed with the label font and were replaced with "?" (${labelNumbers(result.replacedLabels)}). Latin, Greek, Cyrillic and Vietnamese print; scripts such as Chinese, Japanese, Korean or Arabic do not yet.`)
 
     return result.bytes
+  }
+
+  function makeZpl() {
+    setProblem(null)
+    const { zpl, cut, unsupported } = jobZpl(job, density, measureInBrowser)
+    const warnings = [
+      cut.length > 0 && `Some text does not fit and will be cut off (${labelNumbers(cut)}). Choose a larger label or shorten the lines.`,
+      unsupported.length > 0 && `Some characters may be missing from the printer’s built-in font (${labelNumbers(unsupported)}). Check the first print, or use the PDF.`,
+    ].filter(Boolean)
+    setWarning(warnings.length > 0 ? warnings.join(' ') : null)
+    downloadZpl(zpl, `${base}.zpl`)
   }
 
   async function makeCalibration(): Promise<Uint8Array> {
@@ -45,7 +62,7 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   }
 
   const canPrint = job.error === null && job.labelCount > 0 && !busy
-  const filename = `${base}-avery-${sheet}.pdf`
+  const filename = `${base}.pdf`
 
   useEffect(() => {
     if (ready && canPrint && !pointed.current) {
@@ -59,11 +76,17 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
     <div className={`flex flex-col gap-2 ${ready ? 'rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/40' : ''}`}>
       {ready && (
         <p className="text-sm font-medium text-blue-900 dark:text-blue-200">
-          {canPrint || busy ? `Ready to print: ${jobSummary(job)} on Avery ${sheet}. Open the PDF, then print it.` : jobSummary(job)}
+          {canPrint || busy ? `Ready to print: ${jobSummary(job)} on ${sheetName(sheet)}. ${thermal ? 'Download the ZPL for a Zebra-compatible printer, or open the PDF.' : 'Open the PDF, then print it.'}` : jobSummary(job)}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button ref={openButton} type="button" className={primaryButton} disabled={!canPrint} onClick={() => void run(() => openPdf(makePdf, filename))}>
+        {thermal && (
+          <button ref={openButton} type="button" className={primaryButton} disabled={!canPrint} onClick={makeZpl}>
+            <Download className="size-4" aria-hidden />
+            Download ZPL
+          </button>
+        )}
+        <button ref={thermal ? undefined : openButton} type="button" className={thermal ? button : primaryButton} disabled={!canPrint} onClick={() => void run(() => openPdf(makePdf, filename))}>
           <FileText className="size-4" aria-hidden />
           Open PDF
         </button>
@@ -71,22 +94,35 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
           <Download className="size-4" aria-hidden />
           Download PDF
         </button>
-        <button type="button" className={button} disabled={busy} onClick={() => void run(() => openPdf(makeCalibration, `calibration-avery-${sheet}.pdf`))}>
-          <Printer className="size-4" aria-hidden />
-          Calibration sheet
-        </button>
+        {!thermal && (
+          <button type="button" className={button} disabled={busy} onClick={() => void run(() => openPdf(makeCalibration, `calibration-avery-${sheet}.pdf`))}>
+            <Printer className="size-4" aria-hidden />
+            Calibration sheet
+          </button>
+        )}
       </div>
       {busy && <p role="status" className="text-sm">Preparing PDF…</p>}
       {(problem || warning) && (
         <p role="alert" className={`text-sm ${problem ? 'text-red-700 dark:text-red-400' : 'text-amber-800 dark:text-amber-300'}`}>{problem ?? warning}</p>
       )}
-      <p className="text-xs text-slate-600 dark:text-slate-400">
-        Print at 100% (“Actual size”), not “Fit to page”. Print the calibration sheet on plain paper first and hold it against a label sheet to check the alignment.
-      </p>
+      {thermal ? <ZplHelp filename={`${base}.zpl`} /> : (
+        <p className="text-xs text-slate-600 dark:text-slate-400">
+          Print at 100% (“Actual size”), not “Fit to page”. Print the calibration sheet on plain paper first and hold it against a label sheet to check the alignment.
+        </p>
+      )}
     </div>
   )
 }
 
+function labelNumbers(numbers: number[]): string {
+  return `label${numbers.length === 1 ? '' : 's'} ${numbers.slice(0, 10).join(', ')}${numbers.length > 10 ? '…' : ''}`
+}
+
 export function jobSummary(job: Job): string {
-  return job.error ?? `${job.labelCount.toLocaleString('en-US')} ${job.labelCount === 1 ? 'label' : 'labels'} · ${job.pageCount} ${job.pageCount === 1 ? 'page' : 'pages'}`
+  if (job.error) {
+    return job.error
+  }
+  const labels = `${job.labelCount.toLocaleString('en-US')} ${job.labelCount === 1 ? 'label' : 'labels'}`
+
+  return job.spec.thermal ? labels : `${labels} · ${job.pageCount} ${job.pageCount === 1 ? 'page' : 'pages'}`
 }

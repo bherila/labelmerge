@@ -26,7 +26,7 @@ const ROWS = [['w-40', 'w-56'], ['w-32', 'w-64'], ['w-48', 'w-44'], ['w-36', 'w-
 /** The rows of the Lists page while they load. */
 export function ListRowsSkeleton() {
   return (
-    <Loading label="Loading your lists…" className={card}>
+    <Loading label="Loading…" className={card}>
       <Bone className="h-4 w-24" />
       <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-800">
         {ROWS.map(([name, meta], index) => (
@@ -47,12 +47,12 @@ export function ListRowsSkeleton() {
   )
 }
 
-/** The whole Lists page, for while the account is still loading. */
-export function ListsPageSkeleton() {
+/** The whole Lists (or Single labels) page, for while the account is still loading. */
+export function ListsPageSkeleton({ title = 'Lists' }: { title?: string }) {
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">Lists</h1>
+        <h1 className="text-xl font-semibold">{title}</h1>
         <Bone className="h-9 w-28" />
       </div>
       <ListRowsSkeleton />

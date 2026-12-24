@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { PREVIEW_FONT_FAMILY, measureInBrowser } from '../lib/browser'
 import { type Job, pagesOf, placeLabel } from '../lib/layout'
+import { useDensity } from '../lib/printer'
 import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, labelsPerPage } from '../lib/sheets'
+import { addressZpl } from '../lib/zpl'
+import { ZplCanvas } from './ZplCanvas'
 
-const PX = 96
+export const PX = 96
 const MAX_PREVIEW_PAGES = 3
 
-function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
+export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null)
   const [width, setWidth] = useState(0)
   useEffect(() => {
@@ -25,6 +28,40 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 }
 
 export function Preview({ job }: { job: Job }) {
+  return job.spec.thermal ? <ThermalPreview job={job} /> : <SheetPreview job={job} />
+}
+
+/** Drawn from the ZPL itself, so what shows here is what the printer is sent. */
+function ThermalPreview({ job }: { job: Job }) {
+  const [ref, width] = useWidth<HTMLDivElement>()
+  const [density] = useDensity()
+  const { pageWidth, pageHeight } = job.spec
+  const scale = width > 0 ? Math.min(1, width / (pageWidth * PX)) : 1
+  const labels = useMemo(() => (job.slots.length > 0 ? job.slots.slice(0, MAX_PREVIEW_PAGES) : [[]])
+    .map((lines) => addressZpl(lines ?? [], job, density, measureInBrowser).zpl), [job, density])
+  const more = job.labelCount - labels.length
+
+  return (
+    <div ref={ref} className="w-full overflow-hidden p-px">
+      {labels.map((zpl, index) => (
+        <figure key={index} className="mb-6">
+          <div className="relative mx-auto overflow-hidden rounded-md bg-white shadow-md ring-1 ring-slate-300 dark:ring-slate-700" style={{ width: pageWidth * PX * scale, height: pageHeight * PX * scale }}>
+            <ZplCanvas zpl={zpl} density={density} label={`Preview of label ${index + 1}`} />
+          </div>
+          <figcaption className="mt-1 text-center text-xs text-slate-500 dark:text-slate-400">
+            {job.labelCount === 0 ? 'Paste addresses to see them here.' : `Label ${index + 1} of ${job.labelCount.toLocaleString('en-US')}`}
+          </figcaption>
+        </figure>
+      ))}
+      <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+        {more > 0 && `${more.toLocaleString('en-US')} more in the file. `}
+        This shows the ZPL. Your printer’s own font may look slightly different.
+      </p>
+    </div>
+  )
+}
+
+function SheetPreview({ job }: { job: Job }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const scale = width > 0 ? Math.min(1, width / (PAGE_WIDTH_INCHES * PX)) : 0.5
   const pages = useMemo(() => pagesOf(job), [job])

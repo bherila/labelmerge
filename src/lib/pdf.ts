@@ -1,7 +1,7 @@
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, rgb } from 'pdf-lib'
 
 import { type Job, type Measure, pagesOf, placeLabel } from './layout'
-import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, type SheetSpec, labelsPerPage } from './sheets'
+import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, type SheetSpec, labelsPerPage, sheetName } from './sheets'
 
 const POINTS = 72
 const PAGE_WIDTH = PAGE_WIDTH_INCHES * POINTS
@@ -112,7 +112,7 @@ async function embedUnicodeFonts(pdf: PDFDocument, load: LoadUnicodeFont, useBol
 }
 
 export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Promise<LabelsPdf & { embeddedFonts: boolean }> {
-  const pdf = await newDocument(`Avery ${job.settings.sheet} labels`)
+  const pdf = await newDocument(`${sheetName(job.settings.sheet)} labels`)
   // Checked in a scratch document, so a PDF that switches fonts carries no unused Helvetica.
   const embeddedFonts = loadUnicodeFont !== undefined && !allSupported(job, standardSupport(await standardFonts(await PDFDocument.create())))
   const fonts = embeddedFonts ? await embedUnicodeFonts(pdf, loadUnicodeFont, job.settings.boldFirstLine) : await standardFonts(pdf)
@@ -134,8 +134,9 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Pr
   const measure: Measure = (text, size, bold) => fontFor(bold).widthOfTextAtSize(text, size)
 
   const perPage = labelsPerPage(job.spec)
+  const pageHeight = job.spec.pageHeight * POINTS
   pagesOf(cleanJob).forEach((page, pageIndex) => {
-    const pdfPage = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
+    const pdfPage = pdf.addPage([job.spec.pageWidth * POINTS, pageHeight])
     page.forEach((lines, index) => {
       if (!lines || lines.length === 0) {
         return
@@ -155,12 +156,24 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Pr
         const glyphHeight = font.heightAtSize(line.size)
         const ascent = font.heightAtSize(line.size, { descender: false })
         const baselineFromTop = line.top * POINTS + (placed.lineHeight * POINTS - glyphHeight) / 2 + ascent
-        pdfPage.drawText(line.text, { x: line.left * POINTS, y: PAGE_HEIGHT - baselineFromTop, size: line.size, font })
+        pdfPage.drawText(line.text, { x: line.left * POINTS, y: pageHeight - baselineFromTop, size: line.size, font })
       }
     })
   })
 
   return { bytes: await pdf.save(), replacedLabels: [...replaced].sort((a, b) => a - b), embeddedFonts }
+}
+
+/**
+ * One page the size of the label holding the printer's own dots, so the PDF of a designed label
+ * matches its ZPL.
+ */
+export async function imagePdf(png: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+  const pdf = await newDocument('Label')
+  const image = await pdf.embedPng(png)
+  pdf.addPage([width * POINTS, height * POINTS]).drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
+
+  return pdf.save()
 }
 
 function line(page: PDFPage, x1: number, y1: number, x2: number, y2: number, thickness: number, gray: number): void {
