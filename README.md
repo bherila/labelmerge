@@ -4,6 +4,8 @@ Turn a list of addresses into labels for Avery sheets or a thermal printer, or d
 label. Live at
 <https://labelmerge.vxcv.com>.
 
+- The home page (`/`) has a small working demo. The tool itself, **Quick labels**, is at `/quick`; links
+  with addresses made for `/` still open it.
 - Paste rows from a spreadsheet, a CSV/TSV file, or address blocks separated by blank lines.
 - Supported sheets: Avery 5160/8160, 5161/8161, 5162/8162, 5163/8163/48163 and 5164 (US Letter).
 - **Thermal labels** from 2.25" × 1.25" to 4" × 6": download ZPL for Zebra-compatible printers, or

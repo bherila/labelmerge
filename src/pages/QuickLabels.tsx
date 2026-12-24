@@ -167,7 +167,7 @@ export function QuickLabels() {
             ? <SaveAsList addresses={addresses} settings={settings} />
             : me?.signInAvailable && (
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                <a className="font-medium text-blue-700 underline dark:text-blue-400" href={signInHref('/')}>Sign in</a> to save lists, edit them later and share them.
+                <a className="font-medium text-blue-700 underline dark:text-blue-400" href={signInHref('/quick')}>Sign in</a> to save lists, edit them later and share them.
                 {addresses.trim() && draft !== remembered && ' Remember this draft before signing in to keep these addresses.'}
               </p>
             )}

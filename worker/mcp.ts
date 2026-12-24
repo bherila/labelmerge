@@ -365,7 +365,7 @@ export const TOOLS = [
         }
         return lines
       })
-      const url = `${origin}/${quickLinkHash({ labels, settings: input.settings ?? {} })}`
+      const url = `${origin}/quick${quickLinkHash({ labels, settings: input.settings ?? {} })}`
       if (url.length > MAX_QUICK_LINK_CHARS) {
         throw new ToolError(`That is too long for a link (${entries.length} addresses). Save it as a list with lists_create and give the person its printUrl.`)
       }

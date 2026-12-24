@@ -42,7 +42,7 @@ export function Shell() {
             </div>
             {me && (
               <nav aria-label="Main" className="flex gap-1">
-                <NavLink to="/" end className={tab}>Quick labels</NavLink>
+                <NavLink to="/quick" className={tab}>Quick labels</NavLink>
                 <NavLink to={me.user ? '/labels' : '/labels/new'} className={tab}>Single labels</NavLink>
                 {me.user && <NavLink to="/lists" className={tab}>Lists</NavLink>}
               </nav>

@@ -11,12 +11,12 @@ const ID = '00000000-0000-4000-8000-000000000001'
 /** With the site's own content security policy, which the test server does not send: it decides which renderers can run. */
 async function open(page: Page, me: unknown) {
   const policy = /Content-Security-Policy: (.*)/.exec(await readFile('public/_headers', 'utf8'))![1]!.replace('; upgrade-insecure-requests', '')
-  await page.route('http://127.0.0.1:4179/', async (route) => {
+  await page.route('http://127.0.0.1:4179/quick', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': policy } })
   })
   await page.route('**/api/me', (route) => route.fulfill({ json: me }))
-  await page.goto('/')
+  await page.goto('/quick')
 }
 
 async function download(page: Page, name: string) {
