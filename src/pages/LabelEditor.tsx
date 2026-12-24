@@ -1,41 +1,26 @@
-import { AlignCenterHorizontal, ArrowLeft, Barcode, Copy, Download, FileText, QrCode, Redo2, Save, Square, Trash2, Type, Undo2 } from 'lucide-react'
+import { AlignCenterHorizontal, Barcode, Copy, Download, FileText, QrCode, Redo2, Square, Trash2, Type, Undo2 } from 'lucide-react'
 import { useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { Link, useBlocker, useNavigate, useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 
 import { ElementFields } from '../components/ElementFields'
 import { LabelCanvas, elementName } from '../components/LabelCanvas'
-import { NumberField } from '../components/LayoutFields'
+import { NumberField } from '../components/NumberField'
 import { ListsPageSkeleton } from '../components/Skeleton'
-import { DensityField, ZplHelp } from '../components/Thermal'
-import { Notice, button, card, dangerButton, field, primaryButton, smallButton } from '../components/ui'
+import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
+import { DensityField, SizeFields, ZplHelp } from '../components/Thermal'
+import { Notice, button, card, dangerButton, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type SavedLabel, api } from '../lib/api'
 import { downloadPdf, downloadZpl, fileBase, measureInBrowser, openPdf } from '../lib/browser'
-import {
-  type Design, type DesignElement, MAX_ELEMENTS, MAX_LABEL_HEIGHT, MAX_LABEL_WIDTH, MIN_LABEL_INCHES, addressDesign, blankDesign, clamp,
-  designSize, newElement, parseDesign, round, storageBoxDesign,
-} from '../lib/design'
-import { MAX_NAME_LENGTH, newEntryId } from '../lib/entries'
+import { type Design, type DesignElement, MAX_ELEMENTS, MAX_LABEL_HEIGHT, addressDesign, blankDesign, clamp, designSize, newElement, round, storageBoxDesign } from '../lib/design'
+import { newEntryId } from '../lib/entries'
 import { type History, type HistoryEvent, historyReducer, newHistory } from '../lib/history'
-import { signInHref, useMe } from '../lib/me'
+import { useMe } from '../lib/me'
 import { useDensity } from '../lib/printer'
 import { renderPdf } from '../lib/renderPdf'
 import { zplPng } from '../lib/renderZpl'
-import { SHEETS, describeSheet } from '../lib/sheets'
+import { isUpload } from '../lib/upload'
 import { designZpl } from '../lib/zpl'
-
-/** Holds an unsaved label across the trip to sign in, in this tab only. */
-const SIGN_IN_KEY = 'labelmerge.label.signin'
-
-function fromSignIn(): { name: string, design: Design } | null {
-  try {
-    const stored = JSON.parse(sessionStorage.getItem(SIGN_IN_KEY) ?? 'null') as { name?: unknown, design?: unknown } | null
-    const design = parseDesign(stored?.design)
-
-    return design && { name: typeof stored?.name === 'string' ? stored.name : '', design }
-  } catch {
-    return null
-  }
-}
+import { UploadedLabel } from './UploadLabel'
 
 /** Draw one label and print it; signed in, save it to come back to. */
 export function LabelEditor() {
@@ -45,16 +30,9 @@ export function LabelEditor() {
 }
 
 function NewLabel() {
-  const [restored] = useState(fromSignIn)
-  useEffect(() => {
-    try {
-      sessionStorage.removeItem(SIGN_IN_KEY)
-    } catch {
-      // Storage is off, so there was nothing to restore either.
-    }
-  }, [])
+  const restored = useRestored()
 
-  return <Editor restored={restored} />
+  return <Editor restored={restored && !isUpload(restored.design) ? { name: restored.name, design: restored.design } : null} />
 }
 
 function SavedLabelEditor({ id }: { id: string }) {
@@ -68,15 +46,11 @@ function SavedLabelEditor({ id }: { id: string }) {
     return <main className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6"><Notice tone="error">{problem}</Notice><BackLink /></main>
   }
 
-  return label ? <Editor label={label} /> : <ListsPageSkeleton title="Single labels" />
-}
+  if (!label) {
+    return <ListsPageSkeleton title="Single labels" />
+  }
 
-function BackLink() {
-  return (
-    <Link to="/labels" className="inline-flex items-center gap-1 self-start text-sm text-blue-700 hover:underline dark:text-blue-400">
-      <ArrowLeft className="size-4" aria-hidden />All labels
-    </Link>
-  )
+  return isUpload(label.design) ? <UploadedLabel label={label} start={{ name: label.name, design: label.design }} /> : <Editor label={label} drawn={label.design} />
 }
 
 const ADD: { type: DesignElement['type'], label: string, icon: typeof Type }[] = [
@@ -86,23 +60,18 @@ const ADD: { type: DesignElement['type'], label: string, icon: typeof Type }[] =
   { type: 'box', label: 'Box or line', icon: Square },
 ]
 
-function Editor({ label, restored = null }: { label?: SavedLabel, restored?: { name: string, design: Design } | null }) {
+function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedLabel, drawn?: Design, restored?: { name: string, design: Design } | null }) {
   const { me } = useMe()
-  const navigate = useNavigate()
   const [density] = useDensity()
-  const [initial] = useState<Design>(() => label?.design ?? blankDesign())
+  const [initial] = useState<Design>(() => savedDesign ?? blankDesign())
   const [history, dispatch] = useReducer(historyReducer as (state: History<Design>, event: HistoryEvent<Design>) => History<Design>, restored?.design ?? initial, newHistory)
   const design = history.present
-  const [name, setName] = useState(label?.name ?? restored?.name ?? '')
-  const [saved, setSaved] = useState({ name: label?.name ?? '', design: initial, version: label?.version ?? 0 })
+  const saving = useLabelSaving({ label, design, initial, startName: label?.name ?? restored?.name ?? '' })
+  const { name, busy, run } = saving
   const [selectedId, setSelected] = useState<string | null>(null)
   const [copies, setCopies] = useState(1)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
-  const [conflict, setConflict] = useState(false)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const focusText = useRef(false)
-  const leaving = useRef(false)
 
   const drawn = useDeferredValue(design)
   const preview = useMemo(() => designZpl(drawn, density, measureInBrowser), [drawn, density])
@@ -110,7 +79,6 @@ function Editor({ label, restored = null }: { label?: SavedLabel, restored?: { n
   const selected = design.elements.find((element) => element.id === selectedId) ?? null
   const size = designSize(design)
   const filename = fileBase(name || 'label')
-  const dirty = design !== saved.design || name !== saved.name
 
   const change = (update: (design: Design) => Design, group?: string) => dispatch({ type: 'change', change: update, group })
   const settle = () => dispatch({ type: 'settle' })
@@ -154,74 +122,12 @@ function Editor({ label, restored = null }: { label?: SavedLabel, restored?: { n
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  useEffect(() => {
-    if (!dirty) {
-      return
-    }
-    const warn = (event: BeforeUnloadEvent) => {
-      if (!leaving.current) {
-        event.preventDefault()
-      }
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
-
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
-  useEffect(() => {
-    if (blocker.state === 'blocked') {
-      if (window.confirm('This label has changes that are not saved. Leave and lose them?')) {
-        blocker.proceed()
-      } else {
-        blocker.reset()
-      }
-    }
-  }, [blocker])
-
-  async function run(action: () => Promise<void>, failed: string) {
-    setBusy(true)
-    setProblem(null)
-    try {
-      await action()
-    } catch (cause) {
-      setConflict(cause instanceof ApiError && cause.code === 'conflict')
-      setProblem(cause instanceof ApiError ? cause.message : cause instanceof Error ? `${failed} ${cause.message}` : failed)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const save = (asNew: boolean) => run(async () => {
-    if (label && !asNew) {
-      const result = await api.saveLabel(label.id, { name, design, version: saved.version })
-      setName(result.name)
-      setSaved({ name: result.name, design, version: result.version })
-      setConflict(false)
-      return
-    }
-    const created = await api.createLabel({ name, design })
-    leaving.current = true
-    await navigate(`/labels/${created.id}`, { replace: !asNew })
-  }, 'Could not save the label.')
-
   const makePdf = async () => {
     const png = await zplPng(designZpl(design, density, measureInBrowser).zpl, density)
 
-    return (await renderPdf({ type: 'image', png, width: design.width, height: design.height })).bytes
+    return (await renderPdf({ type: 'image', pngs: [png], width: design.width, height: design.height })).bytes
   }
 
-  function signIn() {
-    try {
-      sessionStorage.setItem(SIGN_IN_KEY, JSON.stringify({ name, design }))
-      leaving.current = true
-    } catch {
-      // The browser asks before leaving instead.
-    }
-  }
-
-  const presets = Object.entries(SHEETS).filter(([, spec]) => spec.thermal)
-  const preset = presets.find(([, spec]) => spec.labelWidth === design.width && spec.labelHeight === design.height)?.[0]
-  const [custom, setCustom] = useState(preset === undefined)
   const empty = design.elements.length === 0
 
   return (
@@ -230,69 +136,14 @@ function Editor({ label, restored = null }: { label?: SavedLabel, restored?: { n
         {me?.user && <BackLink />}
         <h1 className="text-xl font-semibold">{label ? 'Edit label' : 'New label'}</h1>
 
-        <form
-          className={`${card} flex flex-wrap items-end gap-2`}
-          onSubmit={(event) => {
-            event.preventDefault()
-            void save(false)
-          }}
-        >
-          <label className="min-w-0 grow text-sm">
-            Label name
-            <input className={field} maxLength={MAX_NAME_LENGTH} value={name} placeholder="Garage box 1" onChange={(event) => setName(event.target.value)} />
-          </label>
-          {me?.user && (
-            <button type="submit" className={primaryButton} disabled={busy || !dirty || name.trim() === ''}>
-              <Save className="size-4" aria-hidden />Save
-            </button>
-          )}
-          {me && !me.user && me.signInAvailable && <a href={signInHref('/labels/new')} className={button} onClick={signIn}><Save className="size-4" aria-hidden />Sign in to save this label</a>}
-          <p role="status" className="basis-full text-xs text-slate-600 dark:text-slate-400">
-            {!me?.user ? 'This label stays in this tab. Nothing is sent anywhere.'
-              : dirty ? (name.trim() === '' ? 'Not saved. Give the label a name to save it.' : 'Changes not saved.')
-              : label ? 'Saved to your account.' : ''}
-          </p>
-        </form>
-        {problem && (
-          <div className="flex flex-col items-start gap-2">
-            <Notice tone="error">{problem}</Notice>
-            {conflict && <button type="button" className={button} disabled={busy} onClick={() => void save(true)}>Save mine as a new label</button>}
-          </div>
-        )}
+        {!label && <p className="text-sm">Already have a label file? <Link to="/labels/upload" className="text-blue-700 underline dark:text-blue-400">Upload ZPL</Link> to see, print and save it.</p>}
+        <SaveLabelForm saving={saving} returnTo="/labels/new" />
 
         <section aria-labelledby="size-heading" className={card}>
           <h2 id="size-heading" className="text-sm font-semibold">Label</h2>
           <div className="mt-3 grid grid-cols-2 gap-3">
-            <label className="text-sm">
-              Size
-              <select
-                className={field}
-                value={custom ? 'custom' : preset ?? 'custom'}
-                onChange={(event) => {
-                  const spec = SHEETS[event.target.value]
-                  setCustom(!spec)
-                  if (spec) {
-                    setDesign({ width: spec.labelWidth, height: spec.labelHeight })
-                  }
-                }}
-              >
-                {presets.map(([sheet]) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)}
-                <option value="custom">Custom size</option>
-              </select>
-            </label>
+            <SizeFields width={design.width} height={design.height} onChange={setDesign} />
             <DensityField />
-            {(custom || preset === undefined) && (
-              <>
-                <label className="text-sm">
-                  Width (in)
-                  <NumberField inputMode="decimal" commitOnBlur min={MIN_LABEL_INCHES} max={MAX_LABEL_WIDTH} step={0.01} value={design.width} onChange={(width) => setDesign({ width: round(clamp(width, MIN_LABEL_INCHES, MAX_LABEL_WIDTH)) })} />
-                </label>
-                <label className="text-sm">
-                  Height (in)
-                  <NumberField inputMode="decimal" commitOnBlur min={MIN_LABEL_INCHES} max={MAX_LABEL_HEIGHT} step={0.01} value={design.height} onChange={(height) => setDesign({ height: round(clamp(height, MIN_LABEL_INCHES, MAX_LABEL_HEIGHT)) })} />
-                </label>
-              </>
-            )}
             <label className="col-span-2 flex items-center gap-2 text-sm">
               <input type="checkbox" className="size-4" checked={design.landscape} onChange={(event) => setDesign({ landscape: event.target.checked })} />
               Sideways (landscape)

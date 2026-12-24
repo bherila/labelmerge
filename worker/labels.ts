@@ -1,8 +1,8 @@
-import { type Design, parseDesign } from '../src/lib/design'
 import { cleanName } from '../src/lib/entries'
+import { type SavedDesign, parseSaved } from '../src/lib/upload'
 import { BadRequest, error, json } from './http'
 
-/** Labels a person designed and saved. They belong to one person; there is no sharing. */
+/** Labels a person designed, or uploaded as ZPL, and saved. They belong to one person; there is no sharing. */
 
 export const MAX_OWNED_LABELS = 200
 
@@ -15,13 +15,13 @@ interface LabelRow {
   updated_at: string
 }
 
-function parseLabel(body: unknown): { name: string, design: Design, version: unknown } {
+function parseLabel(body: unknown): { name: string, design: SavedDesign, version: unknown } {
   const input = typeof body === 'object' && body !== null ? body as Record<string, unknown> : {}
   const name = cleanName(input.name)
   if (!name) {
     throw new BadRequest('invalid_name', 'Give the label a name of 1 to 120 characters.')
   }
-  const design = parseDesign(input.design)
+  const design = parseSaved(input.design)
   if (!design) {
     throw new BadRequest('invalid_design', 'This label could not be read.')
   }
@@ -30,7 +30,7 @@ function parseLabel(body: unknown): { name: string, design: Design, version: unk
 }
 
 function shape(row: LabelRow) {
-  return { id: row.id, name: row.name, design: JSON.parse(row.design) as Design, version: row.version, createdAt: row.created_at, updatedAt: row.updated_at }
+  return { id: row.id, name: row.name, design: JSON.parse(row.design) as SavedDesign, version: row.version, createdAt: row.created_at, updatedAt: row.updated_at }
 }
 
 const notFound = () => error(404, 'not_found', 'No such label.')
@@ -41,12 +41,13 @@ function find(db: D1Database, subject: string, id: string): Promise<LabelRow | n
 
 export async function index(db: D1Database, subject: string): Promise<Response> {
   const { results } = await db
-    .prepare(`SELECT id, name, updated_at, json_extract(design, '$.width') AS width, json_extract(design, '$.height') AS height
+    .prepare(`SELECT id, name, updated_at, json_extract(design, '$.width') AS width, json_extract(design, '$.height') AS height,
+        json_extract(design, '$.kind') AS kind
       FROM labels WHERE owner_subject = ? ORDER BY updated_at DESC`)
     .bind(subject)
-    .all<{ id: string, name: string, updated_at: string, width: number, height: number }>()
+    .all<{ id: string, name: string, updated_at: string, width: number, height: number, kind: string | null }>()
 
-  return json({ labels: results.map((row) => ({ id: row.id, name: row.name, width: row.width, height: row.height, updatedAt: row.updated_at })) })
+  return json({ labels: results.map((row) => ({ id: row.id, name: row.name, width: row.width, height: row.height, zpl: row.kind === 'zpl', updatedAt: row.updated_at })) })
 }
 
 export async function show(db: D1Database, subject: string, id: string): Promise<Response> {

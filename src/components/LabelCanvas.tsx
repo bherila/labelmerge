@@ -1,7 +1,8 @@
 import { useRef } from 'react'
 
 import { type Design, type DesignElement, MIN_CODE_INCHES, MIN_ELEMENT_INCHES, clamp, designSize, round } from '../lib/design'
-import type { Density, Rect } from '../lib/zpl'
+import type { Density } from '../lib/density'
+import type { Rect } from '../lib/zpl'
 import { useWidth } from './Preview'
 import { ZplCanvas } from './ZplCanvas'
 

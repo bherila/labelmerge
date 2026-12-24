@@ -1,17 +1,70 @@
+import { useState } from 'react'
+
+import { MAX_LABEL_HEIGHT, MAX_LABEL_WIDTH, MIN_LABEL_INCHES, clamp, round } from '../lib/design'
 import { useDensity } from '../lib/printer'
-import { DENSITIES, type Density } from '../lib/zpl'
+import type { Density } from '../lib/density'
+import { SHEETS, describeSheet } from '../lib/sheets'
+import { DENSITIES } from '../lib/zpl'
+import { NumberField } from './NumberField'
 import { field } from './ui'
 
-export function DensityField({ className = 'text-sm' }: { className?: string }) {
+/** The resolution of this computer's printer. */
+export function DensityField({ className }: { className?: string }) {
   const [density, setDensity] = useDensity()
 
+  return <DensitySelect label="Printer resolution" className={className} value={density} onChange={setDensity} />
+}
+
+export function DensitySelect({ label, className = 'text-sm', value, onChange }: { label: string, className?: string, value: Density, onChange: (density: Density) => void }) {
   return (
     <label className={className}>
-      Printer resolution
-      <select className={field} value={density} onChange={(event) => setDensity(Number(event.target.value) as Density)}>
+      {label}
+      <select className={field} value={value} onChange={(event) => onChange(Number(event.target.value) as Density)}>
         {DENSITIES.map((option) => <option key={option.density} value={option.density}>{option.label}</option>)}
       </select>
     </label>
+  )
+}
+
+/** A standard thermal size, or any other in inches. */
+export function SizeFields({ width, height, onChange }: { width: number, height: number, onChange: (size: { width: number, height: number }) => void }) {
+  const presets = Object.entries(SHEETS).filter(([, spec]) => spec.thermal)
+  const preset = presets.find(([, spec]) => spec.labelWidth === width && spec.labelHeight === height)?.[0]
+  const [chosen, setChosen] = useState(false)
+  const custom = chosen || preset === undefined
+
+  return (
+    <>
+      <label className="text-sm">
+        Size
+        <select
+          className={field}
+          value={custom ? 'custom' : preset}
+          onChange={(event) => {
+            const spec = SHEETS[event.target.value]
+            setChosen(!spec)
+            if (spec) {
+              onChange({ width: spec.labelWidth, height: spec.labelHeight })
+            }
+          }}
+        >
+          {presets.map(([sheet]) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)}
+          <option value="custom">Custom size</option>
+        </select>
+      </label>
+      {custom && (
+        <>
+          <label className="text-sm">
+            Width (in)
+            <NumberField inputMode="decimal" commitOnBlur min={MIN_LABEL_INCHES} max={MAX_LABEL_WIDTH} step={0.01} value={width} onChange={(next) => onChange({ width: round(clamp(next, MIN_LABEL_INCHES, MAX_LABEL_WIDTH)), height })} />
+          </label>
+          <label className="text-sm">
+            Height (in)
+            <NumberField inputMode="decimal" commitOnBlur min={MIN_LABEL_INCHES} max={MAX_LABEL_HEIGHT} step={0.01} value={height} onChange={(next) => onChange({ width, height: round(clamp(next, MIN_LABEL_INCHES, MAX_LABEL_HEIGHT)) })} />
+          </label>
+        </>
+      )}
+    </>
   )
 }
 

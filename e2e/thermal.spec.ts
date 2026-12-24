@@ -161,3 +161,59 @@ test('a label is saved, reopened, and a save over a newer version is refused wit
   await page.getByRole('link', { name: 'Return address' }).click()
   await expect(page.getByLabel('Label name')).toHaveValue('Return address')
 })
+
+test('an uploaded ZPL file is shown label by label, printed and kept through signing in', async ({ page }) => {
+  await open(page, guest)
+  await page.getByRole('link', { name: 'Single labels' }).click()
+  await page.getByRole('link', { name: 'Upload ZPL' }).click()
+  const choose = (name: string, content: string | Buffer) => page.locator('input[type=file]').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(content as string) })
+  await choose('notes.txt', 'Jane Doe')
+  await expect(page.getByRole('alert')).toContainText('No ZPL label was found')
+
+  // Label 2 uses what label 1 stored, a picture only the printer has, and a byte that is not UTF-8.
+  const source = Buffer.concat([
+    Buffer.from('^XA^MD10^JUS^XZ^XA^PW812^LL609^CF0,60^FO20,20^FDFirst^FS^PQ2^XZ^XA^FO20,20^FDM'), Buffer.from([0xfc]),
+    Buffer.from('ller^FS^FO20,200^XGE:LOGO.GRF,1,1^FS^XZ'),
+  ])
+  await choose('Shelf 9.zpl', source)
+  await expect(page.getByLabel('Label name')).toHaveValue('Shelf 9')
+  await expect(page.getByRole('combobox', { name: /^Size/ })).toHaveValue('thermal-4x3')
+  await expect.poll(() => ink(page, 'Preview of label 1')).toBeGreaterThan(0.001)
+  await expect(page.getByText('The print may differ')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Label 2 of 2')).toBeVisible()
+  await expect.poll(() => ink(page, 'Preview of label 2')).toBeGreaterThan(0.001)
+  await expect(page.getByText('The picture E:LOGO.GRF is stored in the printer')).toBeVisible()
+
+  const zpl = await download(page, 'Download ZPL')
+  expect(zpl.name).toBe('shelf-9.zpl')
+  expect(zpl.bytes.equals(source)).toBe(true)
+  const pdf = await PDFDocument.load((await download(page, 'Download PDF')).bytes)
+  expect(pdf.getPages().map((sheet) => sheet.getSize())).toEqual([{ width: 288, height: 216 }, { width: 288, height: 216 }])
+
+  await expect(page.getByText('print speed or darkness')).toBeVisible()
+  await page.getByLabel('Leave these commands out when printing').check()
+  await page.getByLabel('Copies').fill('3')
+  const changed = (await download(page, 'Download ZPL')).bytes.toString('latin1')
+  expect(changed).not.toMatch(/\^MD|\^JU/)
+  expect(changed).toContain('^PQ6')
+  expect(changed).toContain('Müller')
+
+  await page.getByLabel('Made for a printer with').selectOption('12')
+  await expect(page.getByLabel('Width (in)')).toHaveValue('2.66')
+  await page.route('**/auth/login**', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Identity provider</h1>' }))
+  await page.getByRole('link', { name: 'Sign in to save this label' }).click()
+  expect(new URL(page.url()).searchParams.get('return')).toBe('/labels/upload')
+  let sent: unknown
+  await page.route('**/api/labels', (route) => {
+    sent = route.request().postDataJSON()
+    return route.fulfill({ status: 500, json: { error: 'failed', message: 'Stubbed.' } })
+  })
+  await open(page, member)
+  await page.getByRole('link', { name: 'Quick labels' }).waitFor()
+  await page.evaluate(() => { history.pushState(null, '', '/labels/upload'); dispatchEvent(new PopStateEvent('popstate')) })
+  await expect(page.getByLabel('Label name')).toHaveValue('Shelf 9')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Stubbed.')).toBeVisible()
+  expect(sent).toEqual({ name: 'Shelf 9', design: { v: 1, kind: 'zpl', zpl: source.toString('latin1'), bytes: true, density: 12, width: 2.66, height: 2, leaveOut: true } })
+})

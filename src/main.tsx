@@ -12,6 +12,7 @@ import { Labels } from './pages/Labels'
 import { ListEditor } from './pages/ListEditor'
 import { Lists } from './pages/Lists'
 import { QuickLabels } from './pages/QuickLabels'
+import { UploadLabel } from './pages/UploadLabel'
 import './styles.css'
 
 /** Saved lists and labels need an account; send people to sign in and back here afterwards. */
@@ -45,6 +46,7 @@ const router = createBrowserRouter([
       { path: 'lists/:id', element: <SignedIn fallback={<EditorSkeleton />}><ListEditor /></SignedIn> },
       { path: 'labels', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><Labels /></SignedIn> },
       { path: 'labels/new', element: <LabelEditor /> },
+      { path: 'labels/upload', element: <UploadLabel /> },
       { path: 'labels/:id', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><LabelEditor /></SignedIn> },
       { path: 'join/:code', element: <Join /> },
       { path: '*', element: <Navigate to="/" replace /> },
