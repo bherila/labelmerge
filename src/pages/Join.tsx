@@ -34,7 +34,7 @@ export function Join() {
       <main className="mx-auto max-w-md px-4 py-12">
         <h1 className="text-2xl font-semibold">This link has ended</h1>
         <p className="mt-2 text-sm">Someone already used it, or it was cancelled or is too old. Ask the person who sent it for a new one.</p>
-        <Link to={me?.user ? '/lists' : '/'} className={`${button} mt-6`}>{me?.user ? 'Your lists' : 'Make labels'}</Link>
+        <Link to={me?.user ? '/lists' : '/quick'} className={`${button} mt-6`}>{me?.user ? 'Your lists' : 'Make labels'}</Link>
       </main>
     )
   }

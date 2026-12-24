@@ -134,7 +134,7 @@ export function Lists() {
           <section className={card} aria-labelledby="mine">
             <h2 id="mine" className="text-sm font-semibold">Your lists</h2>
             {owned.length === 0
-              ? <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">None yet. Make one here, or paste addresses into <Link className="text-blue-700 underline dark:text-blue-400" to="/">Quick labels</Link> and save them.</p>
+              ? <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">None yet. Make one here, or paste addresses into <Link className="text-blue-700 underline dark:text-blue-400" to="/quick">Quick labels</Link> and save them.</p>
               : table(owned, true)}
           </section>
           {shared.length > 0 && (

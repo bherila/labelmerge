@@ -1856,7 +1856,7 @@ describe('agent access (OAuth and MCP)', () => {
     }
     const quick = await tool(accessToken, 'labels_quick_link', { addresses: [{ lines: ['Zoë Brontë', '5 Rue Haute'] }, { lines: ['Skip Me'], include: false }], settings: { sheet: '5160', skip: 2 } })
     const url = new URL(quick.structuredContent!.url as string)
-    expect(url.origin + url.pathname).toBe(`${APP}/`)
+    expect(url.origin + url.pathname).toBe(`${APP}/quick`)
     expect(url.search).toBe('')
     const encoded = url.hash.replace('#labels=', '').replace(/-/g, '+').replace(/_/g, '/')
     const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0))))
