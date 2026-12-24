@@ -6,7 +6,12 @@ import { overSubjectLimit } from './session'
 import { access } from './store'
 
 export const MAX_MEMBERS = 25
+export const TOO_MANY = `A list can be shared with at most ${MAX_MEMBERS} people, unused links included.`
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/
+
+/** Places taken on a list: people, and links that may still bring one. Binds the list id and the time. */
+export const PLACES_TAKEN = `((SELECT COUNT(*) FROM list_members WHERE list_id = ?1)
+  + (SELECT COUNT(*) FROM list_links WHERE list_id = ?1 AND expires_at > ?2 AND (held_by IS NULL OR held_by <> created_by)))`
 
 export interface Member {
   id: string
@@ -157,15 +162,15 @@ export async function add(db: D1Database, subject: string, ownEmail: string, id:
   // The cap and the duplicate check are inside the insert, so concurrent adds cannot pass them.
   const result = await db
     .prepare(`INSERT INTO list_members (id, list_id, email, subject, role, added_by, added_at)
-      SELECT ?, ?, ?, NULL, ?, ?, ? WHERE (SELECT COUNT(*) FROM list_members WHERE list_id = ?) < ?
+      SELECT ?3, ?1, ?4, NULL, ?5, ?6, ?2 WHERE ${PLACES_TAKEN} < ?7
       ON CONFLICT (list_id, email) DO NOTHING`)
-    .bind(crypto.randomUUID(), id, email, memberRole, subject, new Date().toISOString(), id, MAX_MEMBERS)
+    .bind(id, new Date().toISOString(), crypto.randomUUID(), email, memberRole, subject, MAX_MEMBERS)
     .run()
   if (result.meta.changes !== 1) {
     const existing = await db.prepare('SELECT 1 FROM list_members WHERE list_id = ? AND email = ?').bind(id, email).first()
     return existing
       ? json({ error: 'already_shared', message: 'This list is already shared with that address.' }, 409)
-      : json({ error: 'too_many_members', message: `A list can be shared with at most ${MAX_MEMBERS} people.` }, 409)
+      : json({ error: 'too_many_members', message: TOO_MANY }, 409)
   }
   if (input.invite === true) {
     return membersResponse(db, id, 201, { invitation: await inviteResult(db, invitations, subject, email) })

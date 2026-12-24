@@ -145,7 +145,7 @@ export function Sharing({ list }: { list: ListDetail }) {
       {problem && <div className="mt-2"><Notice tone="error">{problem}</Notice></div>}
       {outcome && <div className="mt-2"><InvitationOutcome {...outcome} onDismiss={() => setOutcome(null)} /></div>}
 
-      {(canInvite || (list.links?.length ?? 0) > 0) && <ShareByLink list={list} canMake={canInvite} onMade={loadAuthority} />}
+      <ShareByLink list={list} canMake={canInvite} onMade={loadAuthority} />
 
       {members.length > 0 && (
         <>

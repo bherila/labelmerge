@@ -262,8 +262,8 @@ async function sessionFor(overrides: Partial<Session> = {}): Promise<string> {
   return `__Host-labelmerge_session=${await seal(SECRET, 'session.v1', session)}`
 }
 
-async function signIn(): Promise<{ response: Response, cookie: string | undefined }> {
-  const start = await call('/auth/login?return=/lists')
+async function signIn(returnTo = '/lists'): Promise<{ response: Response, cookie: string | undefined }> {
+  const start = await call(`/auth/login?return=${returnTo}`)
   const flow = cookiesFrom(start)['__Host-labelmerge_signin']
   const state = new URL(start.headers.get('Location')!).searchParams.get('state')!
   const response = await call(`/auth/callback?code=good&state=${state}&iss=${encodeURIComponent(ISSUER)}`, { cookie: `__Host-labelmerge_signin=${flow}` })
@@ -1160,6 +1160,18 @@ describe('invitations', () => {
       }
     })
 
+    it('opens the list when someone signs in from the page of a link they used', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      Object.assign(provider.invitations.links.get(1)!, { status: 'used', usedBy: '9' })
+      provider.identity = { ...provider.identity, sub: '9', name: 'New', email: 'p9@example.test', credential_version: 1 }
+      expect((await signIn(path)).response.headers.get('Location')).toBe(`/lists/${id}`)
+
+      const other = await made(id)
+      provider.identity = { ...provider.identity, sub: '10', email: 'p10@example.test' }
+      expect((await signIn(other.path)).response.headers.get('Location')).toBe(other.path)
+    })
+
     it('signs someone in when the provider cannot say which links they used, and gives the list next time', async () => {
       const id = await newList()
       await made(id)
@@ -1249,13 +1261,22 @@ describe('invitations', () => {
       for (let index = 0; index < 24; index += 1) {
         await shareWith(id, `m${index}@example.test`, false)
       }
-      expect((await make(id)).status).toBe(201)
+      // It fills up while the provider makes the link: that link is ended.
+      provider.invitations.duringCreate = () => void env.DB.prepare("INSERT INTO list_members (id, list_id, email, role, added_by, added_at) VALUES ('late', ?, 'late@example.test', 'viewer', '42', 'now')").bind(id).run()
       expect((await make(id)).status).toBe(409)
+      expect(provider.invitations.links.get(1)!.status).toBe('revoked')
+      provider.invitations.duringCreate = null
+      await env.DB.prepare("DELETE FROM list_members WHERE id = 'late'").run()
+
+      const { path } = await made(id)
+      expect((await make(id)).status).toBe(409)
+      expect((await shareWith(id, 'one-too-many@example.test', false)).status).toBe(409)
+      expect((await joinAs('7', path)).status).toBe(200)
 
       const gone = await newList()
       provider.invitations.duringCreate = () => void env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(gone).run()
       expect((await make(gone)).status).toBe(404)
-      expect(provider.invitations.links.get(2)!.status).toBe('revoked')
+      expect(provider.invitations.links.get(3)!.status).toBe('revoked')
     })
 
     it('limits how often one address can look links up', async () => {

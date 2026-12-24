@@ -27,6 +27,11 @@ export function ShareByLink({ list, canMake, onMade }: { list: ListDetail, canMa
     }
   }
 
+  // Never while a new link shows: making it may have used the last invitation.
+  if (!canMake && !made && links.length === 0) {
+    return null
+  }
+
   return (
     <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
       <h3 className="text-sm font-semibold">Or send a link yourself</h3>

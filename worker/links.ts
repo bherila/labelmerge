@@ -2,7 +2,7 @@ import { sha256base64url } from './crypto'
 import { type Env, type InvitationConfig, invitationConfig, providerConfig } from './env'
 import { BadRequest, json } from './http'
 import { InvitationError, authority, createLink, invitationErrorResponse, revokeLink } from './invitations'
-import { MAX_MEMBERS, fields, ownedList, role } from './members'
+import { MAX_MEMBERS, PLACES_TAKEN, TOO_MANY, fields, ownedList, role } from './members'
 import { codeRedemptions } from './provider'
 import type { Session } from './session'
 import { access } from './store'
@@ -71,10 +71,11 @@ export async function make(env: Env, subject: string, listId: string, body: unkn
     return json({ error: 'invitations_unavailable', message: 'labelmerge cannot make links.' }, 404)
   }
   const room = await env.DB
-    .prepare('SELECT (SELECT COUNT(*) FROM list_members WHERE list_id = ?1) + (SELECT COUNT(*) FROM list_links WHERE list_id = ?1 AND expires_at > ?2) AS taken')
+    .prepare(`SELECT ${PLACES_TAKEN} AS taken`)
     .bind(listId, now()).first<{ taken: number }>()
+  const full = () => json({ error: 'too_many_members', message: TOO_MANY }, 409)
   if ((room?.taken ?? 0) >= MAX_MEMBERS) {
-    return json({ error: 'too_many_members', message: `A list can be shared with at most ${MAX_MEMBERS} people, links included.` }, 409)
+    return full()
   }
   try {
     // As for an email invitation: without invite rules at the provider, nobody invites.
@@ -84,12 +85,13 @@ export async function make(env: Env, subject: string, listId: string, body: unkn
     const link = await createLink(config, subject)
     const saved = await env.DB
       .prepare(`INSERT INTO list_links (id, list_id, code_hash, provider_id, signup_base, role, label, created_by, created_at, expires_at)
-        SELECT ?1, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM lists WHERE id = ?10`)
-      .bind(crypto.randomUUID(), await sha256base64url(normalize(link.code)), link.id, link.signupBase, linkRole, label || null, subject, now(), link.expiresAt, listId)
+        SELECT ?3, id, ?4, ?5, ?6, ?7, ?8, ?9, ?2, ?10 FROM lists WHERE id = ?1 AND ${PLACES_TAKEN} < ?11`)
+      .bind(listId, now(), crypto.randomUUID(), await sha256base64url(normalize(link.code)), link.id, link.signupBase, linkRole, label || null, subject, link.expiresAt, MAX_MEMBERS)
       .run()
     if (saved.meta.changes !== 1) {
+      // The list went, or filled up, while the provider made it.
       await revokeLink(config, subject, link.id)
-      return json({ error: 'not_found', message: 'No such list.' }, 404)
+      return await ownedList(env.DB, listId, subject) ?? full()
     }
 
     return json({ links: await linksOf(env.DB, listId), created: { url: new URL(`/join/${link.code}`, env.APP_URL).toString(), expiresAt: link.expiresAt } }, 201)
@@ -201,6 +203,13 @@ export async function claimLinks(env: Env, subject: string, email: string, verif
   for (const link of results) {
     await admit(env.DB, link.id, subject, email)
   }
+}
+
+/** The list a link's page is for, when `path` is one, so signing in from it can lead to the list. */
+export async function listOfJoinPath(db: D1Database, path: string): Promise<string | null> {
+  const code = /^\/join\/([A-Za-z0-9-]{8,48})$/.exec(path)?.[1]
+
+  return code ? (await find(db, code))?.list_id ?? null : null
 }
 
 /** Put someone on a link's list and end the link, together. A cancelled link admits nobody. */
