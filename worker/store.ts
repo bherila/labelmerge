@@ -262,6 +262,8 @@ export async function forgetPerson(db: D1Database, subject: string): Promise<voi
     db.prepare('DELETE FROM lists WHERE owner_subject = ?').bind(subject),
     db.prepare('DELETE FROM list_members WHERE subject = ?').bind(subject),
     db.prepare('DELETE FROM invitations WHERE invited_by = ?').bind(subject),
+    // The provider ends the links of someone it deletes.
+    db.prepare('DELETE FROM list_links WHERE created_by = ?').bind(subject),
     db.prepare('DELETE FROM people WHERE subject = ?').bind(subject),
   ])
 }

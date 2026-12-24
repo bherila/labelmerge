@@ -3,6 +3,7 @@ import { type Env, providerConfig, sessionSecret } from './env'
 import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
 import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity, requiresResponseIssuer } from './provider'
 import { SESSION_COOKIE, STATUS_COOKIE, newSession, sessionCookie } from './session'
+import { claimLinks } from './links'
 import { claimShares } from './members'
 import { rememberPerson } from './store'
 
@@ -100,6 +101,8 @@ export async function callback(request: Request, env: Env): Promise<Response> {
       .catch((cause: unknown) => console.error('could not record person', cause instanceof Error ? cause.message : 'unknown'))
     await claimShares(env.DB, identity.sub, identity.email, identity.emailVerified)
       .catch((cause: unknown) => console.error('could not claim shares', cause instanceof Error ? cause.message : 'unknown'))
+    await claimLinks(env, identity.sub, identity.email, identity.emailVerified)
+      .catch((cause: unknown) => console.error('could not claim links', cause instanceof Error ? cause.message : 'unknown'))
 
     return redirect(flow.ret, [clear, await sessionCookie(env, newSession(identity))])
   } catch (cause) {

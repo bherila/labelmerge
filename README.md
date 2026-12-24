@@ -152,6 +152,20 @@ invite them, using the provider's application-requested admission invitations:
   expired.
   Removing the last pending share to an address, or deleting the list, revokes its invitation.
 
+An owner who may invite can also make a **link** to a list and send it themselves:
+
+- It works for one person, whoever uses it first, and costs the same invitation as an email. The
+  provider holds it, lets new people in with it and gives the invitation back if it goes unused.
+- labelmerge shows its address once and keeps only a hash, in `list_links`. AI assistants are never
+  given one.
+- `/join/{code}` shows the owner's name and the list's name. Opening it uses nothing.
+- Someone who signs in here already presses Join: the link is revoked at the provider first, then the
+  list is theirs. Someone new signs up at the provider and gets the list at their first sign-in, from
+  the provider's record of who used which link (`/api/reconciliation/code-redemptions`, which the
+  client must be allowed to read).
+- Cancelling a link, or deleting its list, stops it here at once. If the provider cannot be reached
+  then, the hourly job revokes it there.
+
 ## Develop
 
 Requires Node 24 and pnpm (the version in `package.json`).

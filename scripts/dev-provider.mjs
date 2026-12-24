@@ -19,6 +19,7 @@ const codes = new Map()
 const tokens = new Map()
 const clientTokens = new Set()
 const invitations = new Map()
+const links = new Map()
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { 'Content-Type': typeof body === 'string' ? 'text/html; charset=utf-8' : 'application/json', ...headers })
@@ -118,6 +119,37 @@ createServer(async (req, res) => {
     if (action === 'resend') return invitation.status === 'pending' ? issue(Number(id), 200) : send(res, 409, { error: 'invitation_not_pending' })
     invitation.status = 'revoked'
     return send(res, 200, { invitation: { id: Number(id), status: 'revoked' } })
+  }
+  if (url.pathname.startsWith('/api/application-invite-links') && req.method === 'POST') {
+    if (!clientTokens.has((req.headers.authorization ?? '').replace(/^Bearer /, '')) || !req.headers['actor-assertion']) {
+      return send(res, 401, { error: 'invalid_token' })
+    }
+    const shape = (id) => ({ id, status: links.get(id).status, expires_at: links.get(id).expires, created_at: links.get(id).expires, payload: null })
+    if (url.pathname === '/api/application-invite-links') {
+      const id = links.size + 1
+      const code = [...randomBytes(12)].map((byte) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[byte % 31]).join('').replace(/(.{4})(?=.)/g, '$1-')
+      links.set(id, { code, status: 'active', expires: new Date(Date.now() + 14 * 86_400_000).toISOString().replace(/\.\d+Z$/, 'Z') })
+      return send(res, 201, { link: shape(id), code, url: `${ISSUER}/codes?code=${code}` })
+    }
+    const id = Number(/^\/api\/application-invite-links\/(\d+)\/revoke$/.exec(url.pathname)?.[1])
+    if (!links.has(id)) return send(res, 404, { error: 'code_not_found' })
+    if (links.get(id).status !== 'used') links.get(id).status = 'revoked'
+    return send(res, 200, { link: shape(id) })
+  }
+  // Using a link: pick who signs up with it, then sign in to labelmerge as them.
+  if (url.pathname === '/codes') {
+    const link = [...links.values()].find((item) => item.code === url.searchParams.get('code'))
+    const sub = url.searchParams.get('sub')
+    if (link?.status === 'active' && PEOPLE[sub]) {
+      Object.assign(link, { status: 'used', sub })
+      return send(res, 200, `<p>${escape(PEOPLE[sub].name)} used the link. Now sign in to labelmerge as them.</p>`)
+    }
+    return send(res, 200, link?.status === 'active' ? Object.entries(PEOPLE).map(([id, p]) => `<p><a href="?code=${escape(link.code)}&sub=${id}">Use it as ${escape(p.name)}</a></p>`).join('') : '<p>This link has ended.</p>')
+  }
+  if (url.pathname === '/api/reconciliation/code-redemptions') {
+    const subject = url.searchParams.get('subject')
+    const used = [...links].filter(([, link]) => link.sub === subject).map(([id], index) => ({ id: index + 1, subject, code_id: id, redeemed_at: new Date().toISOString(), payload: null }))
+    return basicOk(req) ? send(res, 200, { contract_version: 1, application: 'labelmerge', redemptions: used, next_after: null }) : send(res, 401, { error: 'unauthenticated' })
   }
   if (url.pathname === '/api/reconciliation/identity-tombstones') {
     return basicOk(req) ? send(res, 200, { contract_version: 1, data: [], has_more: false, next_cursor: null }) : send(res, 401, { error: 'unauthenticated' })

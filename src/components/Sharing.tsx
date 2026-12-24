@@ -2,9 +2,10 @@ import { Link2, Mail, Trash2, UserPlus } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { ApiError, type InvitationResult, type InviteAuthority, type ListDetail, type Member, type MembersChange, api } from '../lib/api'
+import { ShareByLink } from './ShareByLink'
 import { Notice, card, field, formatWhen, primaryButton, smallButton } from './ui'
 
-function CopyButton({ text, label }: { text: string, label: string }) {
+export function CopyButton({ text, label }: { text: string, label: string }) {
   const [copied, setCopied] = useState(false)
 
   return (
@@ -143,6 +144,8 @@ export function Sharing({ list }: { list: ListDetail }) {
       </form>
       {problem && <div className="mt-2"><Notice tone="error">{problem}</Notice></div>}
       {outcome && <div className="mt-2"><InvitationOutcome {...outcome} onDismiss={() => setOutcome(null)} /></div>}
+
+      {(canInvite || (list.links?.length ?? 0) > 0) && <ShareByLink list={list} canMake={canInvite} onMade={loadAuthority} />}
 
       {members.length > 0 && (
         <>

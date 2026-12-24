@@ -23,11 +23,11 @@ export interface Member {
 /** What a share or an invitation answers about the invitation it sent; the link is for the owner alone. */
 type InvitationResult = { link: string, emailSent: boolean, expiresAt: string } | { error: string, message: string }
 
-function fields(body: unknown): Record<string, unknown> {
+export function fields(body: unknown): Record<string, unknown> {
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {}
 }
 
-function role(value: unknown): 'viewer' | 'editor' {
+export function role(value: unknown): 'viewer' | 'editor' {
   if (value !== 'viewer' && value !== 'editor') {
     throw new BadRequest('invalid_role', 'Choose “can view” or “can edit”.')
   }
@@ -107,7 +107,7 @@ export async function claimWaitingShares(env: Env, person: SignedInAs & { email:
   await claimShares(env.DB, person.sub, person.email, person.ev)
 }
 
-async function ownedList(db: D1Database, id: string, subject: string): Promise<Response | null> {
+export async function ownedList(db: D1Database, id: string, subject: string): Promise<Response | null> {
   const found = await access(db, id, subject)
   if (!found) {
     return json({ error: 'not_found', message: 'No such list.' }, 404)

@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router/dom'
 import { Shell } from './components/Shell'
 import { EditorSkeleton, ListsPageSkeleton } from './components/Skeleton'
 import { MeProvider, signInHref, useMe } from './lib/me'
+import { Join } from './pages/Join'
 import { ListEditor } from './pages/ListEditor'
 import { Lists } from './pages/Lists'
 import { QuickLabels } from './pages/QuickLabels'
@@ -40,6 +41,7 @@ const router = createBrowserRouter([
       { index: true, element: <QuickLabels /> },
       { path: 'lists', element: <SignedIn fallback={<ListsPageSkeleton />}><Lists /></SignedIn> },
       { path: 'lists/:id', element: <SignedIn fallback={<EditorSkeleton />}><ListEditor /></SignedIn> },
+      { path: 'join/:code', element: <Join /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

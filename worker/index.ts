@@ -5,6 +5,7 @@ import { callback, login, logout } from './auth'
 import { type Env, invitationConfig, providerConfig } from './env'
 import { BadRequest, error, isSameOrigin, json, rateLimited, readJson, withSecurityHeaders } from './http'
 import { authorityResponse, pendingAddresses, revokeUnshared } from './invitations'
+import * as links from './links'
 import * as lists from './lists'
 import { mcpHandler } from './mcp'
 import * as members from './members'
@@ -14,7 +15,8 @@ import { pruneChanges } from './store'
 import { reconcileTombstones } from './tombstones'
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/members(?:/(${UUID})(/invitation)?)?)?$`)
+const LIST_PATH = new RegExp(`^/api/lists/(${UUID})(/copy|/links(?:/(${UUID}))?|/members(?:/(${UUID})(/invitation)?)?)?$`)
+const JOIN_PATH = /^\/api\/join\/([A-Za-z0-9-]{8,48})$/
 
 function withCookie(response: Response, setCookie: string | null): Response {
   if (setCookie === null) {
@@ -56,7 +58,14 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)
   }
 
-  if (!path.startsWith('/api/lists') && path !== '/api/invitations') {
+  const code = JOIN_PATH.exec(path)?.[1]
+  if (code && method === 'GET') {
+    // Open to anyone with the link, so limited by address like the other anonymous endpoints.
+    const { success } = await env.OAUTH_LIMIT.limit({ key: `/api/join:${request.headers.get('CF-Connecting-IP') ?? 'unknown'}` })
+    return success ? links.lookup(env, code) : rateLimited()
+  }
+
+  if (!path.startsWith('/api/lists') && path !== '/api/invitations' && !code) {
     return error(404, 'not_found', 'Not found.')
   }
 
@@ -77,9 +86,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const { sub: subject, email, ev } = auth.session
   const match = LIST_PATH.exec(path)
   const id = match?.[1]
-  const action = match?.[2]?.startsWith('/members') ? '/members' : match?.[2]
-  const memberId = match?.[3]
-  const invitation = match?.[4] === '/invitation'
+  const action = match?.[2] && /^\/(?:members|links|copy)/.exec(match[2])?.[0]
+  const linkId = match?.[3]
+  const memberId = match?.[4]
+  const invitation = match?.[5] === '/invitation'
   const invitations = invitationConfig(env)
   // Shares made to this person's verified address become theirs when they look at their lists.
   const claim = () => members.claimWaitingShares(env, auth.session)
@@ -87,6 +97,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   let response: Response
   if (path === '/api/invitations') {
     response = method === 'GET' ? await authorityResponse(invitations, subject) : error(405, 'method_not_allowed', 'Method not allowed.')
+  } else if (code) {
+    response = method === 'POST' ? await links.join(env, auth.session, code) : error(405, 'method_not_allowed', 'Method not allowed.')
   } else if (path === '/api/lists' && method === 'GET') {
     await claim()
     response = await lists.index(env.DB, subject)
@@ -94,6 +106,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     response = await lists.create(env.DB, subject, await readJson(request))
   } else if (id && action === '/copy' && method === 'POST') {
     response = await lists.copy(env.DB, subject, id, await readJson(request))
+  } else if (id && action === '/links' && !linkId && method === 'POST') {
+    response = await links.make(env, subject, id, await readJson(request))
+  } else if (id && linkId && method === 'DELETE') {
+    response = await links.cancel(env, subject, id, linkId)
   } else if (id && action === '/members' && !memberId && method === 'POST') {
     response = await members.add(env.DB, subject, email, id, await readJson(request), invitations)
   } else if (id && memberId && invitation && method === 'POST') {
@@ -117,6 +133,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (response.ok) {
       // Its pending shares went with it; so do invitations nobody else is waiting on.
       await revokeUnshared(env.DB, invitations, subject, waiting)
+      await links.revokeEnded(env.DB, invitations, subject)
     }
   } else {
     response = path === '/api/lists' || id ? error(405, 'method_not_allowed', 'Method not allowed.') : error(404, 'not_found', 'Not found.')

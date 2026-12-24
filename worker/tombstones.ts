@@ -1,6 +1,7 @@
-import { type Env, providerConfig } from './env'
+import { type Env, invitationConfig, providerConfig } from './env'
 import { revokeAllGrants } from './oauth'
 import { pruneInvitations } from './invitations'
+import { pruneLinks, revokeEnded } from './links'
 import { forgetPerson } from './store'
 import { acknowledgeTombstone, pendingTombstones } from './provider'
 
@@ -42,8 +43,10 @@ export async function reconcileTombstones(env: Env): Promise<{ deleted: number, 
 
   try {
     await pruneInvitations(env.DB)
+    await revokeEnded(env.DB, invitationConfig(env))
+    await pruneLinks(env.DB)
   } catch (cause) {
-    console.warn('expired invitations not pruned', cause instanceof Error ? cause.message : 'unknown')
+    console.warn('ended invitations and links not cleaned up', cause instanceof Error ? cause.message : 'unknown')
   }
 
   if (deleted > 0 || failed > 0) {

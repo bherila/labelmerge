@@ -12,6 +12,7 @@ import { SHEETS, labelsPerPage } from '../src/lib/sheets'
 import { type Env, invitationConfig } from './env'
 import { BadRequest } from './http'
 import { pendingAddresses, revokeUnshared } from './invitations'
+import { revokeEnded } from './links'
 import * as lists from './lists'
 import * as members from './members'
 import { type AgentProps, BASE_SCOPE, SCOPES, type Scope, appOrigin, isScope } from './oauth'
@@ -288,6 +289,7 @@ export const TOOLS = [
       const waiting = await pendingAddresses(env.DB, id)
       await body(await lists.destroy(env.DB, props.sub, id))
       await revokeUnshared(env.DB, invitationConfig(env), props.sub, waiting)
+      await revokeEnded(env.DB, invitationConfig(env), props.sub)
       return { deleted: true, id }
     },
   }),
