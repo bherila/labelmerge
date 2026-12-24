@@ -41,6 +41,29 @@
   }
 }
 
+/* The home page's printer feeds out one label, line by line, and stops. */
+.printer-label {
+  animation: printer-feed 2.4s steps(32, end) 400ms backwards;
+}
+
+.printer-light {
+  animation: printer-blink 400ms steps(2, jump-none) 7 alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .printer-label, .printer-light {
+    animation: none;
+  }
+}
+
+@keyframes printer-feed {
+  from { transform: translateY(-192px); }
+}
+
+@keyframes printer-blink {
+  from { opacity: 0.2; }
+}
+
 @keyframes bone-shimmer {
   from { background-position: 100vw 0; }
   to { background-position: -100vw 0; }
