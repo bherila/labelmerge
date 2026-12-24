@@ -4,7 +4,7 @@ import {
   type DesignElement, MAX_BARCODE_TEXT, MAX_LABEL_HEIGHT, MAX_QR_TEXT, MAX_TEXT, MAX_TEXT_SIZE, MAX_THICKNESS, MIN_CODE_INCHES,
   MIN_ELEMENT_INCHES, MIN_TEXT_SIZE, MIN_THICKNESS, type TextAlign, clamp, round,
 } from '../lib/design'
-import { NumberField } from './LayoutFields'
+import { NumberField } from './NumberField'
 import { field } from './ui'
 
 /** What can be changed about the selected element. */

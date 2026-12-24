@@ -164,14 +164,13 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Pr
   return { bytes: await pdf.save(), replacedLabels: [...replaced].sort((a, b) => a - b), embeddedFonts }
 }
 
-/**
- * One page the size of the label holding the printer's own dots, so the PDF of a designed label
- * matches its ZPL.
- */
-export async function imagePdf(png: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+/** A page per picture, the size of the label, holding the printer's own dots, so a PDF matches its ZPL. */
+export async function imagePdf(pngs: Uint8Array[], width: number, height: number): Promise<Uint8Array> {
   const pdf = await newDocument('Label')
-  const image = await pdf.embedPng(png)
-  pdf.addPage([width * POINTS, height * POINTS]).drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
+  for (const png of pngs) {
+    const image = await pdf.embedPng(png)
+    pdf.addPage([width * POINTS, height * POINTS]).drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
+  }
 
   return pdf.save()
 }

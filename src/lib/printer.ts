@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 import { readStored } from './browser'
-import { type Density, isDensity } from './zpl'
+import { type Density, isDensity } from './density'
 
 const KEY = 'labelmerge.printerDensity'
 const listeners = new Set<() => void>()

@@ -11,6 +11,8 @@ label. Live at
 - **Single labels**: a visual editor for one-off labels such as storage boxes. Place text, Code 128
   barcodes, QR codes, boxes and lines on a standard or custom size, upright or sideways, then
   download ZPL or a PDF. Signed in, save up to 200 labels to your account; they are yours alone.
+- **Upload ZPL**: open a `.zpl` file made elsewhere (up to 5 MB and 200 labels), page through its
+  labels, print it as ZPL or PDF, and save it (up to 500 KB) next to your other labels.
 - Live preview, font size with automatic shrink-to-fit, vertical alignment, bold first line,
   skipping labels already used on a partial sheet, and repeating the first label (return
   addresses).
@@ -56,6 +58,11 @@ printer; the app says when a label has others. The files never change settings t
 Its notices are in `public/third-party-notices.txt`; a test fails when they fall behind the
 installed version.
 
+An uploaded file is written back byte for byte unless you ask for more copies or choose to leave out
+the commands that change the printer (saved settings, speed, darkness, media, network, deleting
+stored files). The page lists those commands first. It also says when a label uses a picture, font or
+layout stored in the printer, which a preview cannot show.
+
 ## Use it from an AI assistant
 
 Add `https://labelmerge.vxcv.com/api/v1/mcp` as a remote MCP server (a "custom connector" in
@@ -92,7 +99,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | everything except below | static files from `.cloudflare/output/v1/workers/default/assets` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
-| `/api/labels[/:id]` | `worker/labels.ts`: designed labels, private to their owner |
+| `/api/labels[/:id]` | `worker/labels.ts`: designed and uploaded labels, private to their owner |
 | `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
 | `/api/invitations`, `/api/lists/:id/members/:memberId/invitation` | `worker/invitations.ts`: invitations to labelmerge, sent by the identity provider |

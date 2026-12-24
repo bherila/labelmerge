@@ -8,7 +8,7 @@ self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
     const result: PdfResponse = data.type === 'labels'
       ? await labelsPdf(data.job, loadNotoSans)
       : {
-          bytes: data.type === 'image' ? await imagePdf(data.png, data.width, data.height) : await calibrationPdf(data.sheet, sheetFor(data.sheet)),
+          bytes: data.type === 'image' ? await imagePdf(data.pngs, data.width, data.height) : await calibrationPdf(data.sheet, sheetFor(data.sheet)),
           replacedLabels: [],
         }
     self.postMessage(result, { transfer: [result.bytes.buffer] })

@@ -46,7 +46,7 @@ export async function downloadPdf(make: () => Promise<Uint8Array>, filename: str
   clickDownload(blobUrl(await make()), filename)
 }
 
-export function downloadZpl(zpl: string, filename: string): void {
+export function downloadZpl(zpl: string | Uint8Array, filename: string): void {
   clickDownload(blobUrl(zpl, 'application/octet-stream'), filename)
 }
 

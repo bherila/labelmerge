@@ -1562,6 +1562,18 @@ describe('saved labels', () => {
     expect((await env.DB.prepare('SELECT id FROM labels').all()).results).toEqual([])
   })
 
+  it('saves an uploaded ZPL file byte for byte, and says it is one', async () => {
+    const cookie = await sessionFor()
+    const design = { v: 1, kind: 'zpl', zpl: '^XA^FDM\u00fcller\u0000^FS^XZ\r\n', bytes: true, density: 12, width: 4, height: 6, leaveOut: true }
+    const { label } = await (await saveLabel(cookie, { design })).json() as { label: { id: string } }
+    expect(await (await call(`/api/labels/${label.id}`, { cookie })).json()).toMatchObject({ label: { design } })
+    await saveLabel(cookie)
+    const { labels } = await (await call('/api/labels', { cookie })).json() as { labels: { id: string, zpl: boolean }[] }
+    expect(labels.map((row) => row.zpl === (row.id === label.id))).toEqual([true, true])
+    expect((await saveLabel(cookie, { design: { ...design, density: 10 } })).status).toBe(422)
+    expect((await saveLabel(cookie, { design: { ...design, zpl: 'x'.repeat(500_001) } })).status).toBe(422)
+  })
+
   it('stops at the most labels one person can save', async () => {
     const cookie = await sessionFor()
     await env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)

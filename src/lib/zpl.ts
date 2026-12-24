@@ -1,3 +1,4 @@
+import type { Density } from './density'
 import { type Design, type DesignElement, type TextElement, designSize } from './design'
 import { type Job, type Measure, placeLabel } from './layout'
 import type { Label } from './parser'
@@ -8,18 +9,11 @@ import type { Label } from './parser'
  * printer keeps: no darkness, speed or media commands.
  */
 
-/** Printer resolution in dots per millimetre, the unit ZPL printers are built to. */
-export type Density = 8 | 12 | 24
-
 export const DENSITIES: readonly { density: Density, label: string }[] = [
   { density: 8, label: '203 dpi (most desktop printers)' },
   { density: 12, label: '300 dpi' },
   { density: 24, label: '600 dpi' },
 ]
-
-export function isDensity(value: unknown): value is Density {
-  return value === 8 || value === 12 || value === 24
-}
 
 function dots(inches: number, density: Density): number {
   return Math.round(inches * 25.4 * density)

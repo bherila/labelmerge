@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { renderZpl } from '../lib/renderZpl'
-import type { Density } from '../lib/zpl'
+import type { Density } from '../lib/density'
 
 /**
  * A live picture of a label's ZPL. A landscape label is turned back upright for reading. While one

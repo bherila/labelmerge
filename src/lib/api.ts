@@ -1,6 +1,6 @@
 import type { AppSwitcherConfig } from 'bwh-auth'
-import type { Design } from './design'
 import type { Entry, ListSettings, Op } from './entries'
+import type { SavedDesign } from './upload'
 
 export interface Me {
   signInAvailable: boolean
@@ -94,13 +94,15 @@ export interface LabelSummary {
   name: string
   width: number
   height: number
+  /** An uploaded ZPL file rather than a drawn label. */
+  zpl: boolean
   updatedAt: string
 }
 
 export interface SavedLabel {
   id: string
   name: string
-  design: Design
+  design: SavedDesign
   version: number
   createdAt: string
   updatedAt: string
@@ -160,8 +162,8 @@ export const api = {
     request<{ members: Member[] } | undefined>(`/api/lists/${id}/members/${memberId}`, { method: 'DELETE' }).then((body) => body?.members ?? []),
   labels: () => request<{ labels: LabelSummary[] }>('/api/labels').then((body) => body.labels),
   label: (id: string) => request<{ label: SavedLabel }>(`/api/labels/${id}`).then(label),
-  createLabel: (input: { name: string, design: Design }) => request<{ label: SavedLabel }>('/api/labels', { method: 'POST', body: JSON.stringify(input) }).then(label),
-  saveLabel: (id: string, input: { name: string, design: Design, version: number }) =>
+  createLabel: (input: { name: string, design: SavedDesign }) => request<{ label: SavedLabel }>('/api/labels', { method: 'POST', body: JSON.stringify(input) }).then(label),
+  saveLabel: (id: string, input: { name: string, design: SavedDesign, version: number }) =>
     request<{ label: SavedLabel }>(`/api/labels/${id}`, { method: 'PUT', body: JSON.stringify(input) }).then(label),
   removeLabel: (id: string) => request<void>(`/api/labels/${id}`, { method: 'DELETE' }),
 }

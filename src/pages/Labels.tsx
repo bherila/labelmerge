@@ -1,9 +1,9 @@
-import { Copy, Plus, Trash2 } from 'lucide-react'
+import { Copy, Plus, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ListRowsSkeleton } from '../components/Skeleton'
-import { Notice, card, formatWhen, primaryButton, smallButton } from '../components/ui'
+import { Notice, button, card, formatWhen, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type LabelSummary, api } from '../lib/api'
 
 /** The labels this person designed and saved. */
@@ -39,7 +39,10 @@ export function Labels() {
     <main className="mx-auto flex max-w-3xl flex-col gap-4 px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">Single labels</h1>
-        <Link to="/labels/new" className={primaryButton}><Plus className="size-4" aria-hidden />New label</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/labels/upload" className={button}><Upload className="size-4" aria-hidden />Upload ZPL</Link>
+          <Link to="/labels/new" className={primaryButton}><Plus className="size-4" aria-hidden />New label</Link>
+        </div>
       </div>
       {problem && <Notice tone="error">{problem}</Notice>}
       {labels === null && !problem && <ListRowsSkeleton />}
@@ -52,7 +55,7 @@ export function Labels() {
               <li key={label.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
                 <div className="min-w-0">
                   <Link to={`/labels/${label.id}`} className="font-medium break-words text-blue-700 hover:underline dark:text-blue-400">{label.name}</Link>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">{label.width}" × {label.height}" · changed {formatWhen(label.updatedAt)}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{label.width}" × {label.height}"{label.zpl && ' · ZPL file'} · changed {formatWhen(label.updatedAt)}</p>
                 </div>
                 <div className="flex gap-1">
                   <button type="button" className={smallButton} disabled={busy} aria-label={`Copy ${label.name}`} onClick={() => void act(() => copy(label.id))}>
