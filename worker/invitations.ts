@@ -31,8 +31,9 @@ export interface Authority {
   /** May send a new invitation now. */
   allowed: boolean
   /**
-   * May resend one already sent: the access list lets them invite, even with no allowance left,
-   * since a resend spends none.
+   * May ask to resend one already sent: the access list lets them invite, even with no allowance
+   * left. A resend spends none, unless the provider gave the invitation back when it expired; it
+   * then refuses with `invite_allowance_spent` itself.
    */
   mayResend: boolean
   /** Null when the inviter's invitations are not limited. */
@@ -237,10 +238,44 @@ async function revoke(config: InvitationConfig, subject: string, id: number): Pr
   return status === 200 || status === 404 || (status === 409 && body.error === 'invitation_accepted')
 }
 
+/** A link this person may pass to one other. The code is in this answer only. */
+export async function createLink(config: InvitationConfig, subject: string): Promise<{ id: number, code: string, signupBase: string, expiresAt: string }> {
+  const { status, body } = await send(config, subject, '/api/application-invite-links', {})
+  if (status !== 201) {
+    throw refusal(status, body)
+  }
+  const link = body.link as Record<string, unknown> | undefined
+  const { code, url } = body
+  // People are sent to `url` to sign up, so it must lead to the provider itself. It ends with the code.
+  if (!link || typeof link.id !== 'number' || !Number.isInteger(link.id) || typeof link.expires_at !== 'string'
+    || typeof code !== 'string' || !/^[A-Z0-9-]{8,48}$/.test(code)
+    || typeof url !== 'string' || !url.startsWith(`${config.issuer}/`) || !url.endsWith(code)) {
+    console.error('malformed link response')
+    throw unavailable()
+  }
+
+  return { id: link.id, code, signupBase: url.slice(0, -code.length), expiresAt: link.expires_at }
+}
+
+/** Revoke a link of `subject`: how it stands at the provider now, or `gone` when it has no such link. */
+export async function revokeLink(config: InvitationConfig, subject: string, id: number): Promise<string> {
+  const { status, body } = await send(config, subject, `/api/application-invite-links/${id}/revoke`, {})
+  if (status === 404 && body.error === 'code_not_found') {
+    return 'gone'
+  }
+  const link = body.link as Record<string, unknown> | undefined
+  if (status !== 200 || typeof link?.status !== 'string') {
+    throw refusal(status, body)
+  }
+
+  return link.status
+}
+
 /**
  * Invite an address the owner has shared with. An earlier invitation to it is resent (a new link,
- * the old one stops working, no allowance spent); otherwise the provider makes a new one, which
- * supersedes any other pending invitation to that address.
+ * the old one stops working; it spends an invitation only if the provider gave that one back when it
+ * expired); otherwise the provider makes a new one, which supersedes any other pending invitation
+ * to that address.
  */
 export async function invite(db: D1Database, config: InvitationConfig, subject: string, email: string): Promise<Issued> {
   // Without invite rules the provider leaves the decision to the application, and labelmerge has

@@ -34,6 +34,10 @@ interface InvitationState {
   tokens: Set<string>
   tokensIssued: number
   jtis: Set<string>
+  /** Links by id, as the provider holds them; `usedBy` is the subject who signed up with it. */
+  links: Map<number, { owner: string, code: string, status: 'active' | 'revoked' | 'used', usedBy?: string }>
+  /** Runs while a link is being revoked, before the provider answers. */
+  duringRevoke: (() => Promise<void>) | null
   /** Runs while a create is in flight, before the provider answers. */
   duringCreate: (() => void) | null
 }
@@ -85,6 +89,8 @@ beforeEach(() => {
       tokensIssued: 0,
       jtis: new Set(),
       duringCreate: null,
+      links: new Map(),
+      duringRevoke: null,
     },
   }
   vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit = {}) => {
@@ -104,7 +110,17 @@ beforeEach(() => {
       provider.invitations.tokens.add(token)
       return Response.json({ access_token: token, token_type: 'Bearer', expires_in: 300 })
     }
-    if (url.pathname.startsWith('/api/application-invitations')) {
+    if (url.pathname === '/api/reconciliation/code-redemptions') {
+      expect(headers.get('Authorization')).toBe(`Basic ${btoa('client-1:secret-1')}`)
+      const subject = url.searchParams.get('subject')
+      const redemptions = [...provider.invitations.links].filter(([, link]) => link.usedBy === subject)
+        .map(([id], index) => ({ id: index + 1, subject, code_id: id, redeemed_at: '2026-12-23T00:00:00+00:00', payload: null }))
+      return Response.json({ contract_version: 1, application: 'labelmerge', redemptions, next_after: null })
+    }
+    if (url.pathname.endsWith('/revoke')) {
+      await provider.invitations.duringRevoke?.()
+    }
+    if (url.pathname.startsWith('/api/application-invit')) {
       return invitationEndpoint(url, init)
     }
     if (url.pathname === '/oauth/token') {
@@ -176,6 +192,23 @@ function invitationEndpoint(url: URL, init: RequestInit): Response {
     state.duringCreate?.()
     return issue(id, 201)
   }
+  if (url.pathname.startsWith('/api/application-invite-links')) {
+    if (state.refuse) return refused()!
+    const shape = (id: number) => ({ id, status: state.links.get(id)!.status, expires_at: '2099-01-08T00:00:00Z', created_at: '2026-12-23T00:00:00Z', payload: null })
+    if (url.pathname === '/api/application-invite-links') {
+      expect(body).toEqual({})
+      const id = state.links.size + 1
+      const code = `ABCD-EFGH-JKM${id + 1}`
+      state.links.set(id, { owner: claim.sub as string, code, status: 'active' })
+      state.duringCreate?.()
+      return Response.json({ link: shape(id), code, url: `${ISSUER}/codes?code=${code}` }, { status: 201 })
+    }
+    const id = Number(/^\/api\/application-invite-links\/(\d+)\/revoke$/.exec(url.pathname)?.[1])
+    const link = state.links.get(id)
+    if (!link || link.owner !== claim.sub) return Response.json({ error: 'code_not_found' }, { status: 404 })
+    if (link.status !== 'used') link.status = 'revoked'
+    return Response.json({ link: shape(id) })
+  }
   const match = /^\/api\/application-invitations\/(\d+)\/(resend|revoke)$/.exec(url.pathname)
   const invitation = match ? state.issued.get(Number(match[1])) : undefined
   if (!match || !invitation) {
@@ -229,8 +262,8 @@ async function sessionFor(overrides: Partial<Session> = {}): Promise<string> {
   return `__Host-labelmerge_session=${await seal(SECRET, 'session.v1', session)}`
 }
 
-async function signIn(): Promise<{ response: Response, cookie: string | undefined }> {
-  const start = await call('/auth/login?return=/lists')
+async function signIn(returnTo = '/lists'): Promise<{ response: Response, cookie: string | undefined }> {
+  const start = await call(`/auth/login?return=${returnTo}`)
   const flow = cookiesFrom(start)['__Host-labelmerge_signin']
   const state = new URL(start.headers.get('Location')!).searchParams.get('state')!
   const response = await call(`/auth/callback?code=good&state=${state}&iss=${encodeURIComponent(ISSUER)}`, { cookie: `__Host-labelmerge_signin=${flow}` })
@@ -1040,6 +1073,218 @@ describe('invitations', () => {
   }
   const rows = () => env.DB.prepare('SELECT * FROM invitations ORDER BY email').all().then((result) => result.results)
 
+  describe('links', () => {
+    type Made = { links: { id: string, label: string | null, role: string }[], created: { url: string, expiresAt: string } }
+    const stored = () => env.DB.prepare('SELECT * FROM list_links').all<Record<string, unknown>>().then((result) => result.results)
+    const newList = async () => {
+      enable()
+      const { list } = await (await call('/api/lists', { method: 'POST', cookie: await owner(), body: JSON.stringify({ name: 'Holiday cards' }) })).json() as { list: { id: string } }
+      await env.DB.prepare("INSERT INTO people (subject, name, email, email_verified, last_seen_at) VALUES ('42', 'Jane Doe', 'jane@example.test', 1, 'now') ON CONFLICT DO NOTHING").run()
+      return list.id
+    }
+    const make = async (listId: string, body: Record<string, unknown> = {}) => call(`/api/lists/${listId}/links`, { method: 'POST', cookie: await owner(), body: JSON.stringify(body) })
+    const made = async (listId: string, body: Record<string, unknown> = {}) => {
+      const result = await (await make(listId, body)).json() as Made
+      return { ...result, path: new URL(result.created.url).pathname }
+    }
+    const joinAs = async (sub: string, path: string) => call(`/api${path}`, { method: 'POST', cookie: await as(sub), body: '{}' })
+    const listsOf = async (sub: string) => (await (await call('/api/lists', { cookie: await as(sub) })).json() as { lists: { id: string, role: string }[] }).lists.map(({ id, role }) => [id, role])
+
+    it('gives the owner a link once, keeps only its hash, and tells whoever opens it who sent it', async () => {
+      const id = await newList()
+      const { links, created, path } = await made(id, { label: ' Kath ', role: 'editor' })
+      expect(created).toEqual({ url: `${APP}/join/ABCD-EFGH-JKM2`, expiresAt: '2099-01-08T00:00:00Z' })
+      expect(links).toEqual([{ id: expect.any(String), label: 'Kath', role: 'editor', expiresAt: '2099-01-08T00:00:00Z' }])
+      expect(JSON.stringify(await stored())).not.toMatch(/JKM2/)
+      const shown = await (await call(`/api/lists/${id}`, { cookie: await owner() })).json() as { list: Record<string, unknown> }
+      expect(shown.list.links).toEqual(links)
+
+      const looked = await call(`/api${path}`)
+      expect(looked.status).toBe(200)
+      expect(await looked.json()).toEqual({ list: 'Holiday cards', inviter: 'Jane Doe', signUpUrl: `${ISSUER}/codes?code=ABCD-EFGH-JKM2` })
+      expect((await call('/api/join/ABCD-EFGH-JKM9')).status).toBe(404)
+      expect((await call(`/api${path}`, { method: 'POST', body: '{}' })).status).toBe(401)
+    })
+
+    it('lets one person who signs in here join, and nobody after them', async () => {
+      const id = await newList()
+      const { path } = await made(id, { role: 'editor' })
+      expect(await (await joinAs('7', path)).json()).toEqual({ listId: id })
+      expect(await listsOf('7')).toEqual([[id, 'editor']])
+      expect(provider.invitations.links.get(1)!.status).toBe('revoked')
+      expect((await joinAs('8', path)).status).toBe(404)
+      expect(await listsOf('8')).toEqual([])
+      expect(await stored()).toEqual([])
+    })
+
+    it('lets only one of two people joining at the same moment have the list', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      const seventh = await as('7')
+      let second: Response | undefined
+      provider.invitations.duringRevoke = async () => {
+        provider.invitations.duringRevoke = null
+        second = await joinAs('8', path)
+      }
+      expect((await call(`/api${path}`, { method: 'POST', cookie: seventh, body: '{}' })).status).toBe(200)
+      expect(second?.status).toBe(404)
+      expect(await listsOf('7')).toHaveLength(1)
+      expect(await listsOf('8')).toEqual([])
+    })
+
+    it('is not used up by its owner or someone who already has the list', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      expect(await (await call(`/api${path}`, { method: 'POST', cookie: await owner(), body: '{}' })).json()).toEqual({ listId: id })
+      expect(provider.invitations.links.get(1)!.status).toBe('active')
+      expect((await joinAs('7', path)).status).toBe(200)
+      const second = await made(id)
+      expect((await joinAs('7', second.path)).status).toBe(200)
+      expect(provider.invitations.links.get(2)!.status).toBe('active')
+    })
+
+    it('gives someone new the list at their first sign-in, unless the owner cancelled meanwhile', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      const other = await made(id)
+      Object.assign(provider.invitations.links.get(1)!, { status: 'used', usedBy: '9' })
+      Object.assign(provider.invitations.links.get(2)!, { status: 'used', usedBy: '10' })
+      expect((await joinAs('8', path)).status).toBe(404)
+      const cancelled = await call(`/api/lists/${id}/links/${other.links.at(-1)!.id}`, { method: 'DELETE', cookie: await owner() })
+      expect((await cancelled.json() as Made).links).toHaveLength(1)
+
+      for (const [sub, expected] of [['9', [[id, 'viewer']]], ['10', []]] as const) {
+        provider.identity = { ...provider.identity, sub, name: 'New', email: `p${sub}@example.test`, credential_version: 1 }
+        expect((await signIn()).cookie).toBeDefined()
+        expect(await listsOf(sub)).toEqual(expected)
+      }
+    })
+
+    it('opens the list when someone signs in from the page of a link they used', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      Object.assign(provider.invitations.links.get(1)!, { status: 'used', usedBy: '9' })
+      provider.identity = { ...provider.identity, sub: '9', name: 'New', email: 'p9@example.test', credential_version: 1 }
+      expect((await signIn(path)).response.headers.get('Location')).toBe(`/lists/${id}`)
+
+      const other = await made(id)
+      provider.identity = { ...provider.identity, sub: '10', email: 'p10@example.test' }
+      expect((await signIn(other.path)).response.headers.get('Location')).toBe(other.path)
+    })
+
+    it('signs someone in when the provider cannot say which links they used, and gives the list next time', async () => {
+      const id = await newList()
+      await made(id)
+      Object.assign(provider.invitations.links.get(1)!, { status: 'used', usedBy: '9' })
+      provider.identity = { ...provider.identity, sub: '9', name: 'New', email: 'p9@example.test', credential_version: 1 }
+      const working = fetch
+      vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => input.includes('code-redemptions') ? new Response('', { status: 503 }) : working(input, init)))
+      expect((await signIn()).cookie).toBeDefined()
+      expect(await listsOf('9')).toEqual([])
+      vi.stubGlobal('fetch', working)
+      await signIn()
+      expect(await listsOf('9')).toEqual([[id, 'viewer']])
+    })
+
+    it('stays usable when the provider cannot be reached while someone joins', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      provider.invitations.refuse = { status: 500, error: 'boom' }
+      expect((await joinAs('7', path)).status).toBe(502)
+      provider.invitations.refuse = null
+      expect((await joinAs('8', path)).status).toBe(200)
+      expect(await listsOf('7')).toEqual([])
+    })
+
+    it('stops a cancelled link at once, and revokes it at the provider later if it must', async () => {
+      const id = await newList()
+      const { path, links } = await made(id)
+      provider.invitations.refuse = { status: 500, error: 'boom' }
+      const cancelled = await call(`/api/lists/${id}/links/${links[0]!.id}`, { method: 'DELETE', cookie: await owner() })
+      expect(await cancelled.json()).toEqual({ links: [] })
+      expect((await call(`/api${path}`)).status).toBe(404)
+      expect((await joinAs('7', path)).status).toBe(404)
+      expect(provider.invitations.links.get(1)!.status).toBe('active')
+      provider.invitations.refuse = null
+      await reconcileTombstones(env)
+      expect(provider.invitations.links.get(1)!.status).toBe('revoked')
+      expect(await stored()).toEqual([])
+    })
+
+    it('refuses to cancel while someone is joining, and takes over from a request that died', async () => {
+      const id = await newList()
+      const { links } = await made(id)
+      const cancel = async () => call(`/api/lists/${id}/links/${links[0]!.id}`, { method: 'DELETE', cookie: await owner() })
+      await env.DB.prepare('UPDATE list_links SET held_by = ?, held_at = ?').bind('7', new Date().toISOString()).run()
+      expect((await cancel()).status).toBe(409)
+      await env.DB.prepare('UPDATE list_links SET held_at = ?').bind(new Date(Date.now() - 180_000).toISOString()).run()
+      expect((await cancel()).status).toBe(200)
+      expect(await stored()).toEqual([])
+    })
+
+    it('ends with its list, and with the person who made it', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      expect((await call(`/api/lists/${id}`, { method: 'DELETE', cookie: await owner() })).status).toBe(204)
+      expect(provider.invitations.links.get(1)!.status).toBe('revoked')
+      expect((await call(`/api${path}`)).status).toBe(404)
+
+      await made(await newList())
+      provider.tombstones = [{ id: 't1', subject: '42' }]
+      await reconcileTombstones(env)
+      expect(await stored()).toEqual([])
+    })
+
+    it('is for owners the provider lets invite, and people whose address is confirmed', async () => {
+      const id = await newList()
+      const { path } = await made(id)
+      await joinAs('7', path)
+      expect((await call(`/api/lists/${id}/links`, { method: 'POST', cookie: await as('7'), body: '{}' })).status).toBe(403)
+      expect((await call(`/api/lists/${id}/links`, { method: 'POST', cookie: await as('8'), body: '{}' })).status).toBe(404)
+      expect((await (await call(`/api/lists/${id}`, { cookie: await as('7') })).json() as { list: object }).list).not.toHaveProperty('links')
+
+      const second = await made(id)
+      await as('8')
+      const unverified = await sessionFor({ sub: '8', cv: 1, email: 'p8@example.test', ev: false })
+      expect(await (await call(`/api${second.path}`, { method: 'POST', cookie: unverified, body: '{}' })).json()).toMatchObject({ error: 'email_unverified' })
+      expect(provider.invitations.links.get(2)!.status).toBe('active')
+
+      provider.invitations.refuse = { status: 403, error: 'invite_allowance_spent' }
+      expect(await (await make(id)).json()).toMatchObject({ error: 'invite_allowance_spent' })
+      provider.invitations.refuse = null
+      provider.invitations.authority = { in_force: false, allowed: true, error: null, allowance: null }
+      expect(await (await make(id)).json()).toMatchObject({ error: 'invitations_not_enabled' })
+    })
+
+    it('counts links towards how many people a list can have, and revokes one whose list just went', async () => {
+      const id = await newList()
+      for (let index = 0; index < 24; index += 1) {
+        await shareWith(id, `m${index}@example.test`, false)
+      }
+      // It fills up while the provider makes the link: that link is ended.
+      provider.invitations.duringCreate = () => void env.DB.prepare("INSERT INTO list_members (id, list_id, email, role, added_by, added_at) VALUES ('late', ?, 'late@example.test', 'viewer', '42', 'now')").bind(id).run()
+      expect((await make(id)).status).toBe(409)
+      expect(provider.invitations.links.get(1)!.status).toBe('revoked')
+      provider.invitations.duringCreate = null
+      await env.DB.prepare("DELETE FROM list_members WHERE id = 'late'").run()
+
+      const { path } = await made(id)
+      expect((await make(id)).status).toBe(409)
+      expect((await shareWith(id, 'one-too-many@example.test', false)).status).toBe(409)
+      expect((await joinAs('7', path)).status).toBe(200)
+
+      const gone = await newList()
+      provider.invitations.duringCreate = () => void env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(gone).run()
+      expect((await make(gone)).status).toBe(404)
+      expect(provider.invitations.links.get(3)!.status).toBe('revoked')
+    })
+
+    it('limits how often one address can look links up', async () => {
+      env.OAUTH_LIMIT = { limit: async () => ({ success: false }) } as unknown as RateLimit
+      expect((await call('/api/join/ABCD-EFGH-JKM2')).status).toBe(429)
+    })
+  })
+
   it('offers no invitations until both invitation secrets are set, and still shares', async () => {
     expect(await (await call('/api/invitations', { cookie: await owner() })).json()).toMatchObject({ available: false, allowed: false })
     const list = await createList(await owner())
@@ -1134,7 +1379,7 @@ describe('invitations', () => {
     expect(await (await resend()).json()).toMatchObject({ error: 'already_joined' })
   })
 
-  it('still resends an invitation once the allowance is spent, since a resend spends none', async () => {
+  it('still resends an invitation once the allowance is spent, since a resend normally spends none', async () => {
     enable()
     const list = await createList(await owner())
     const { members } = await (await shareWith(list.id, 'a@example.test')).json() as Change
@@ -1147,6 +1392,13 @@ describe('invitations', () => {
     const refused = await resend()
     expect(refused.status).toBe(403)
     expect(await refused.json()).toMatchObject({ error: 'invite_allowance_spent' })
+    expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toHaveLength(1)
+
+    // Nor can one the provider gave back when it expired be sent again: that spends one too.
+    provider.invitations.issued.get(1)!.status = 'pending'
+    provider.invitations.refuse = { status: 403, error: 'invite_allowance_spent' }
+    expect(await (await resend()).json()).toMatchObject({ error: 'invite_allowance_spent', message: 'You have no invitations left.' })
+    provider.invitations.refuse = null
     expect(provider.invitations.calls.filter(({ path }) => path === '/api/application-invitations')).toHaveLength(1)
 
     // Without permission to invite at all, not even a resend.

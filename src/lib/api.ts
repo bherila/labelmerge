@@ -36,6 +36,8 @@ export interface ListDetail {
   people: Record<string, string>
   /** Who the list is shared with; only the owner gets this. */
   members?: Member[]
+  /** The owner's links to it that still work. */
+  links?: ListLink[]
   /** The caller's membership, when the list is shared with them. */
   membershipId?: string | null
 }
@@ -71,6 +73,19 @@ export type InvitationResult = { link: string, emailSent: boolean, expiresAt: st
 export interface MembersChange {
   members: Member[]
   invitation?: InvitationResult
+}
+
+/** A link the owner shares themselves, for one person. Its address was shown when it was made. */
+export interface ListLink {
+  id: string
+  label: string | null
+  role: Member['role']
+  expiresAt: string
+}
+
+export interface LinkMade {
+  links: ListLink[]
+  created: { url: string, expiresAt: string }
 }
 
 export class ApiError extends Error {
@@ -113,6 +128,12 @@ export const api = {
     request<MembersChange>(`/api/lists/${id}/members`, { method: 'POST', body: JSON.stringify({ email, role, ...(invite ? { invite } : {}) }) }),
   invite: (id: string, memberId: string) =>
     request<MembersChange>(`/api/lists/${id}/members/${memberId}/invitation`, { method: 'POST', body: '{}' }),
+  makeLink: (id: string, role: Member['role'], label: string) =>
+    request<LinkMade>(`/api/lists/${id}/links`, { method: 'POST', body: JSON.stringify({ role, label }) }),
+  cancelLink: (id: string, linkId: string) =>
+    request<{ links: ListLink[] }>(`/api/lists/${id}/links/${linkId}`, { method: 'DELETE' }).then((body) => body.links),
+  joinInfo: (code: string) => request<{ list: string, inviter: string | null, signUpUrl: string }>(`/api/join/${encodeURIComponent(code)}`),
+  join: (code: string) => request<{ listId: string }>(`/api/join/${encodeURIComponent(code)}`, { method: 'POST', body: '{}' }).then((body) => body.listId),
   inviteAuthority: () => request<InviteAuthority>('/api/invitations'),
   setRole: (id: string, memberId: string, role: Member['role']) =>
     request<{ members: Member[] }>(`/api/lists/${id}/members/${memberId}`, { method: 'PATCH', body: JSON.stringify({ role }) }).then((body) => body.members),

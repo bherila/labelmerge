@@ -143,12 +143,28 @@ invite them, using the provider's application-requested admission invitations:
   for people they allow, within any allowance they set. Without such entries the option is hidden.
   Only a list's owner can invite, and only someone the list is shared with who has not signed in.
 - The provider sends the email. Its link is single-use, works only for the invited address and
-  expires in seven days. labelmerge shows it once to the owner who asked (to send themselves if the
+  expires in seven days unless the provider sets another period for labelmerge. labelmerge shows it once to the owner who asked (to send themselves if the
   email could not be sent) and never stores, logs or gives it to an AI assistant.
 - Accepting admits the person to labelmerge only, with no roles; creating an account that way
   needs a code emailed to the invited address. Their first sign-in claims the list as for any share.
 - Inviting an address again resends the same invitation (a new link; the old one stops working).
+  That uses none of the owner's invitations, unless the provider returned the invitation when it
+  expired.
   Removing the last pending share to an address, or deleting the list, revokes its invitation.
+
+An owner who may invite can also make a **link** to a list and send it themselves:
+
+- It works for one person, whoever uses it first, and costs the same invitation as an email. The
+  provider holds it, lets new people in with it and gives the invitation back if it goes unused.
+- labelmerge shows its address once and keeps only a hash, in `list_links`. AI assistants are never
+  given one.
+- `/join/{code}` shows the owner's name and the list's name. Opening it uses nothing.
+- Someone who signs in here already presses Join: the link is revoked at the provider first, then the
+  list is theirs. Someone new signs up at the provider and gets the list at their first sign-in, from
+  the provider's record of who used which link (`/api/reconciliation/code-redemptions`, which the
+  client must be allowed to read).
+- Cancelling a link, or deleting its list, stops it here at once. If the provider cannot be reached
+  then, the hourly job revokes it there.
 
 ## Develop
 

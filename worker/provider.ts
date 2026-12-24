@@ -209,6 +209,21 @@ export function stillVouched(status: IdentityStatus, person: SignedInAs): boolea
   return status.active && status.subject === person.sub && status.credentialVersion === person.cv && status.recoveryEpoch <= person.re
 }
 
+/** docs/application-access-lists.md on the provider: ids of the links and codes of ours this person used. */
+export async function codeRedemptions(config: ProviderConfig, subject: string): Promise<number[]> {
+  const path = '/api/reconciliation/code-redemptions'
+  const response = await call(config, `${path}?${new URLSearchParams({ subject, limit: '500' }).toString()}`, { headers: { Accept: 'application/json', Authorization: basic(config) } })
+  const body = await jsonBody(response, path)
+  if (body.contract_version !== 1 || !Array.isArray(body.redemptions)) {
+    throw new ProviderError('Malformed code redemptions')
+  }
+
+  return body.redemptions.flatMap((item: unknown) => {
+    const entry = item as Record<string, unknown> | null
+    return entry && entry.subject === subject && isNonNegativeInteger(entry.code_id) ? [entry.code_id] : []
+  })
+}
+
 export interface Tombstone {
   id: string
   subject: string

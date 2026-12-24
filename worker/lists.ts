@@ -1,5 +1,6 @@
 import { MAX_ENTRIES, cleanLines, cleanName, normalizeListSettings, parseOps } from '../src/lib/entries'
 import { BadRequest, json } from './http'
+import { linksOf } from './links'
 import { membersOf } from './members'
 import * as store from './store'
 
@@ -27,7 +28,7 @@ export async function show(db: D1Database, subject: string, id: string): Promise
   const document = store.documentOf(row)
   const people = await store.namesFor(db, [row.owner_subject, row.updated_by, ...document.entries.map((entry) => entry.updatedBy)])
   // Only the owner sees who else has the list; a member gets their own membership, to leave it.
-  const sharing = role === 'owner' ? { members: await membersOf(db, row.id) } : { membershipId: memberId }
+  const sharing = role === 'owner' ? { members: await membersOf(db, row.id), links: await linksOf(db, row.id) } : { membershipId: memberId }
 
   return json({
     list: {
