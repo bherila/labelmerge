@@ -38,12 +38,13 @@ export function Shell() {
           <div className="flex flex-wrap items-center gap-4">
             <div>
               <Link to="/" className="text-lg font-semibold">labelmerge</Link>
-              <p className="text-sm text-slate-600 dark:text-slate-400">Address labels for Avery sheets, made in your browser.</p>
+              <p className="text-sm text-slate-600 dark:text-slate-400">Labels for Avery sheets and thermal printers, made in your browser.</p>
             </div>
-            {me?.user && (
+            {me && (
               <nav aria-label="Main" className="flex gap-1">
                 <NavLink to="/" end className={tab}>Quick labels</NavLink>
-                <NavLink to="/lists" className={tab}>Lists</NavLink>
+                <NavLink to={me.user ? '/labels' : '/labels/new'} className={tab}>Single labels</NavLink>
+                {me.user && <NavLink to="/lists" className={tab}>Lists</NavLink>}
               </nav>
             )}
           </div>
@@ -96,7 +97,7 @@ function Account() {
     return (
       <a href={signInHref()} className={outline}>
         <LogIn className="size-4" aria-hidden />
-        Sign in to save lists
+        Sign in to save
       </a>
     )
   }

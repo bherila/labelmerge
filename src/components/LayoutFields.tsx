@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 
 import type { ListSettings } from '../lib/entries'
-import { type LabelSettings, MAX_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LABELS, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../lib/layout'
+import { type LabelSettings, MAX_HORIZONTAL_MARGIN, MAX_LABELS, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE, maxFontSize } from '../lib/layout'
 import { SHEETS, describeSheet, labelsPerPage, sheetFor } from '../lib/sheets'
+import { DensityField } from './Thermal'
 import { field } from './ui'
 
 /**
  * A number typed as text, so a half-typed value is not snapped back while typing. With
  * `commitOnBlur` the value is passed on only when the field loses focus or Enter is pressed.
  */
-function NumberField({ value, onChange, commitOnBlur = false, ...input }: {
+export function NumberField({ value, onChange, commitOnBlur = false, ...input }: {
   value: number
   onChange: (value: number) => void
   commitOnBlur?: boolean
@@ -64,17 +65,22 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
   readOnly?: boolean
   commitOnBlur?: boolean
 }) {
-  const perPage = labelsPerPage(sheetFor(settings.sheet))
+  const spec = sheetFor(settings.sheet)
+  const perPage = labelsPerPage(spec)
+  const options = (thermal: boolean) => Object.entries(SHEETS).filter(([, option]) => option.thermal === thermal)
+    .map(([sheet]) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)
   const hint = 'mt-1 block text-xs text-slate-600 dark:text-slate-400'
 
   return (
     <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
       <label className="text-sm sm:col-span-2">
-        Avery sheet
+        Labels
         <select className={field} disabled={readOnly} value={settings.sheet} onChange={(event) => onSaved({ sheet: event.target.value })}>
-          {Object.keys(SHEETS).map((sheet) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)}
+          <optgroup label="Avery sheets">{options(false)}</optgroup>
+          <optgroup label="Thermal label printer">{options(true)}</optgroup>
         </select>
       </label>
+      {spec.thermal && <DensityField className="text-sm sm:col-span-2" />}
       {onParserMode && (
         <label className="text-sm">
           Read the list as
@@ -94,7 +100,7 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
       </label>
       <label className="text-sm">
         Font size (pt)
-        <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={MIN_FONT_SIZE} max={MAX_FONT_SIZE} step={0.5} value={settings.fontSize} onChange={(fontSize) => onSaved({ fontSize })} />
+        <NumberField inputMode="decimal" disabled={readOnly} commitOnBlur={commitOnBlur} min={MIN_FONT_SIZE} max={maxFontSize(settings.sheet)} step={0.5} value={settings.fontSize} onChange={(fontSize) => onSaved({ fontSize })} />
         <span className={hint}>Long labels shrink to fit.</span>
       </label>
       <fieldset className="grid min-w-0 grid-cols-2 gap-4 sm:col-span-2">
@@ -110,11 +116,13 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
           <span className={hint}>Top and bottom (0–{MAX_VERTICAL_MARGIN} in)</span>
         </label>
       </fieldset>
-      <label className="text-sm">
-        Skip labels on the first sheet
-        <NumberField inputMode="numeric" min={0} max={perPage - 1} value={settings.skip} onChange={(skip) => onPerPrint({ skip })} />
-        <span className={hint}>For a sheet that is partly used.</span>
-      </label>
+      {perPage > 1 && (
+        <label className="text-sm">
+          Skip labels on the first sheet
+          <NumberField inputMode="numeric" min={0} max={perPage - 1} value={settings.skip} onChange={(skip) => onPerPrint({ skip })} />
+          <span className={hint}>For a sheet that is partly used.</span>
+        </label>
+      )}
       <label className="text-sm">
         Copies of the first label
         <NumberField inputMode="numeric" min={1} max={MAX_LABELS} value={settings.copies} onChange={(copies) => onPerPrint({ copies })} />

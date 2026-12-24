@@ -6,7 +6,7 @@ const user = { name: 'Example Person', email: 'person@example.test', subject: 'e
 test('the switcher stays hidden for guests', async ({ page }) => {
   await page.route('**/api/me', route => route.fulfill({ json: { signInAvailable: true, user: null } }))
   await page.goto('/')
-  await expect(page.getByRole('link', { name: 'Sign in to save lists' })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Sign in to save' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Switch apps' })).toHaveCount(0)
 })
 

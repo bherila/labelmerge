@@ -7,17 +7,19 @@ import { Shell } from './components/Shell'
 import { EditorSkeleton, ListsPageSkeleton } from './components/Skeleton'
 import { MeProvider, signInHref, useMe } from './lib/me'
 import { Join } from './pages/Join'
+import { LabelEditor } from './pages/LabelEditor'
+import { Labels } from './pages/Labels'
 import { ListEditor } from './pages/ListEditor'
 import { Lists } from './pages/Lists'
 import { QuickLabels } from './pages/QuickLabels'
 import './styles.css'
 
-/** List pages need an account; send people to sign in and back here afterwards. */
+/** Saved lists and labels need an account; send people to sign in and back here afterwards. */
 function SignedIn({ children, fallback }: { children: React.ReactNode, fallback: React.ReactNode }) {
   const { me, problem } = useMe()
   if (problem) {
     // The provider is down: sending people to sign in would only loop back here.
-    return <main className="mx-auto max-w-3xl px-4 py-6 text-sm sm:px-6">Lists are unavailable until the sign-in service is back.</main>
+    return <main className="mx-auto max-w-3xl px-4 py-6 text-sm sm:px-6">Saved lists and labels are unavailable until the sign-in service is back.</main>
   }
   if (!me) {
     return fallback
@@ -41,6 +43,9 @@ const router = createBrowserRouter([
       { index: true, element: <QuickLabels /> },
       { path: 'lists', element: <SignedIn fallback={<ListsPageSkeleton />}><Lists /></SignedIn> },
       { path: 'lists/:id', element: <SignedIn fallback={<EditorSkeleton />}><ListEditor /></SignedIn> },
+      { path: 'labels', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><Labels /></SignedIn> },
+      { path: 'labels/new', element: <LabelEditor /> },
+      { path: 'labels/:id', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><LabelEditor /></SignedIn> },
       { path: 'join/:code', element: <Join /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

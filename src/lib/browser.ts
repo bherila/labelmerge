@@ -46,8 +46,17 @@ export async function downloadPdf(make: () => Promise<Uint8Array>, filename: str
   clickDownload(blobUrl(await make()), filename)
 }
 
-function blobUrl(bytes: Uint8Array): string {
-  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }))
+export function downloadZpl(zpl: string, filename: string): void {
+  clickDownload(blobUrl(zpl, 'application/octet-stream'), filename)
+}
+
+/** A list or label name as the start of a file name. */
+export function fileBase(name: string): string {
+  return name.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-').toLowerCase().slice(0, 60) || 'labels'
+}
+
+function blobUrl(content: Uint8Array | string, type = 'application/pdf'): string {
+  const url = URL.createObjectURL(new Blob([content as BlobPart], { type }))
   // The tab or download has the bytes by then; free the memory.
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 

@@ -14,13 +14,14 @@ describe('labelsPdf', () => {
     await expect(labelsPdf(job)).rejects.toThrow(/Label 1.*horizontal margin/)
   })
 
-  it('makes one letter page per sheet of labels on every supported sheet', async () => {
+  it('makes one page per sheet of labels, or per thermal label, at the size of the stock', async () => {
     for (const sheet of Object.keys(SHEETS)) {
       const job = buildJob(Array.from({ length: 31 }, (_, i) => `Person ${i}\t${i} Main St`).join('\n'), { ...DEFAULT_SETTINGS, sheet, boldFirstLine: true })
       const { bytes } = await labelsPdf(job)
       const pdf = await PDFDocument.load(bytes)
       expect(pdf.getPageCount()).toBe(job.pageCount)
-      expect(pdf.getPage(0).getSize()).toEqual({ width: 612, height: 792 })
+      expect(pdf.getPage(0).getSize()).toEqual({ width: job.spec.pageWidth * 72, height: job.spec.pageHeight * 72 })
+      expect(job.spec.thermal || (job.spec.pageWidth === 8.5 && job.spec.pageHeight === 11)).toBe(true)
     }
   })
 

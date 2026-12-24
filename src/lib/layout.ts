@@ -6,6 +6,8 @@ export const MAX_LINES_PER_LABEL = 12
 export const MAX_INPUT_CHARACTERS = 200_000
 export const MIN_FONT_SIZE = 7
 export const MAX_FONT_SIZE = 14
+/** A 4" x 6" thermal label has room for much larger text than a sheet label. */
+export const MAX_THERMAL_FONT_SIZE = 72
 /** Lines that still overflow at the minimum size are shrunk down to this, never below. */
 export const FLOOR_FONT_SIZE = 4
 export const LABEL_PADDING_INCHES = 0.08
@@ -53,12 +55,16 @@ function margin(value: unknown, max: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : 0
 }
 
+export function maxFontSize(sheet: string): number {
+  return sheetFor(sheet).thermal ? MAX_THERMAL_FONT_SIZE : MAX_FONT_SIZE
+}
+
 /** Coerce anything (stored JSON, form state) into valid settings, falling back per field. */
 export function normalizeSettings(value: unknown): LabelSettings {
   const input = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>
   const sheet = isSheetNumber(input.sheet) ? input.sheet : DEFAULT_SETTINGS.sheet
   const fontSize = typeof input.fontSize === 'number' && Number.isFinite(input.fontSize)
-    ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(input.fontSize * 2) / 2))
+    ? Math.min(maxFontSize(sheet), Math.max(MIN_FONT_SIZE, Math.round(input.fontSize * 2) / 2))
     : DEFAULT_SETTINGS.fontSize
 
   return {

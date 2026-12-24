@@ -1,10 +1,16 @@
 # labelmerge
 
-Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
+Turn a list of addresses into labels for Avery sheets or a thermal printer, or design a single
+label. Live at
 <https://labelmerge.vxcv.com>.
 
 - Paste rows from a spreadsheet, a CSV/TSV file, or address blocks separated by blank lines.
 - Supported sheets: Avery 5160/8160, 5161/8161, 5162/8162, 5163/8163/48163 and 5164 (US Letter).
+- **Thermal labels** from 2.25" × 1.25" to 4" × 6": download ZPL for Zebra-compatible printers, or
+  a PDF with one label per page. The preview is drawn from the ZPL itself.
+- **Single labels**: a visual editor for one-off labels such as storage boxes. Place text, Code 128
+  barcodes, QR codes, boxes and lines on a standard or custom size, upright or sideways, then
+  download ZPL or a PDF. Signed in, save up to 200 labels to your account; they are yours alone.
 - Live preview, font size with automatic shrink-to-fit, vertical alignment, bold first line,
   skipping labels already used on a partial sheet, and repeating the first label (return
   addresses).
@@ -37,6 +43,18 @@ Turn a list of addresses into a print-ready PDF for Avery label sheets. Live at
   (see [Invitations](#invitations)).
 - **AI assistants** can import, read, edit and share lists over [MCP](https://modelcontextprotocol.io/),
   and hand you links to print (see below).
+
+## Printing ZPL
+
+The ZPL file has to reach the printer unchanged, for example `lpr -l -P PRINTER_NAME label.zpl`.
+Choose the printer's resolution (203, 300 or 600 dpi) in the app; it is remembered in the browser.
+
+Text uses the printer's built-in font 0, which covers Western European characters on every
+printer; the app says when a label has others. The files never change settings the printer keeps
+(darkness, speed, media type). Previews, and PDFs of single labels, are drawn in the browser by
+[zplr](https://www.npmjs.com/package/zplr), whose font is close to the printer's but not the same.
+Its notices are in `public/third-party-notices.txt`; a test fails when they fall behind the
+installed version.
 
 ## Use it from an AI assistant
 
@@ -74,6 +92,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | everything except below | static files from `.cloudflare/output/v1/workers/default/assets` (the React app), never invoking the Worker |
 | `/auth/login`, `/auth/callback`, `/auth/logout` | `worker/auth.ts`: sign-in, a signed `__Host-` session cookie |
 | `/api/me`, `/api/lists[/:id[/copy]]` | `worker/index.ts`, `worker/lists.ts`, `worker/store.ts`: lists in [D1](https://developers.cloudflare.com/d1/) |
+| `/api/labels[/:id]` | `worker/labels.ts`: designed labels, private to their owner |
 | `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
 | `/api/invitations`, `/api/lists/:id/members/:memberId/invitation` | `worker/invitations.ts`: invitations to labelmerge, sent by the identity provider |

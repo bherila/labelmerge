@@ -16,6 +16,13 @@ describe('normalizeSettings', () => {
   })
 })
 
+describe('thermal labels', () => {
+  it('allows larger text than a sheet label, and never skips', () => {
+    expect(normalizeSettings({ sheet: 'thermal-4x6', fontSize: 99, skip: 5 })).toMatchObject({ sheet: 'thermal-4x6', fontSize: 72, skip: 0 })
+    expect(buildJob('A\nB\nC', { ...DEFAULT_SETTINGS, sheet: 'thermal-4x6', copies: 2 })).toMatchObject({ labelCount: 4, pageCount: 4 })
+  })
+})
+
 describe('buildJob', () => {
   it('repeats only the first label and leaves skipped slots empty', () => {
     const job = buildJob('A\n\nB\n\nC', { ...DEFAULT_SETTINGS, copies: 3, skip: 2 })

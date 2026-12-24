@@ -5,7 +5,7 @@ import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/sdk/validatio
 import { z } from 'zod'
 
 import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, cleanLines, newEntryId } from '../src/lib/entries'
-import { MAX_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../src/lib/layout'
+import { MAX_FONT_SIZE, MAX_THERMAL_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../src/lib/layout'
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
 import { SHEETS, labelsPerPage } from '../src/lib/sheets'
@@ -92,8 +92,8 @@ const addressSchema = z.object({
   include: z.boolean().optional().describe('Whether it prints; false keeps it in the list unticked. Default true.'),
 })
 const settingsSchema = z.object({
-  sheet: z.enum(Object.keys(SHEETS) as [string, ...string[]]).optional().describe('Avery sheet number; see sheets_list.'),
-  fontSize: z.number().min(MIN_FONT_SIZE).max(MAX_FONT_SIZE).optional().describe('Point size; text shrinks automatically to fit.'),
+  sheet: z.enum(Object.keys(SHEETS) as [string, ...string[]]).optional().describe('Avery sheet number, or a thermal label size such as thermal-4x6; see sheets_list.'),
+  fontSize: z.number().min(MIN_FONT_SIZE).max(MAX_THERMAL_FONT_SIZE).optional().describe(`Point size, up to ${MAX_FONT_SIZE} on Avery sheets and ${MAX_THERMAL_FONT_SIZE} on thermal labels; text shrinks automatically to fit.`),
   horizontalMargin: z.number().min(0).max(MAX_HORIZONTAL_MARGIN).optional().describe('Extra inches on both the left and right of each label.'),
   verticalMargin: z.number().min(0).max(MAX_VERTICAL_MARGIN).optional().describe('Extra inches on both the top and bottom of each label.'),
   verticalAlign: z.enum(['top', 'center']).optional(),
@@ -159,12 +159,12 @@ export const TOOLS = [
   tool({
     name: 'sheets_list',
     title: 'Supported label sheets',
-    description: 'The Avery sheets labelmerge prints on, with label size and labels per page.',
+    description: 'The Avery sheets and single thermal labels labelmerge prints on, with label size and labels per page. A thermal label prints from a PDF or, on a Zebra-compatible printer, from a ZPL file the page makes.',
     scope: 'lists:read',
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
     run: async () => ({
-      sheets: Object.entries(SHEETS).map(([sheet, spec]) => ({ sheet, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec) })),
+      sheets: Object.entries(SHEETS).map(([sheet, spec]) => ({ sheet, thermal: spec.thermal, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec) })),
     }),
   }),
   tool({
@@ -381,7 +381,7 @@ function server(context: Context): McpServer {
     { name: 'labelmerge', title: 'labelmerge address labels', version: '1.0.0' },
     {
       jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-      instructions: 'Address lists and Avery labels. Read with lists_list and lists_get; import with lists_create or lists_add_addresses. PDFs are made in the browser: give the person a printUrl (labels_print_link) or a labels_quick_link link to open.',
+      instructions: 'Address lists, printed on Avery sheets or thermal labels. Read with lists_list and lists_get; import with lists_create or lists_add_addresses. PDFs are made in the browser: give the person a printUrl (labels_print_link) or a labels_quick_link link to open.',
     },
   )
   // A connection lists only what it was granted; context_get says what is withheld and why.
