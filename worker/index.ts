@@ -12,6 +12,7 @@ import { mcpHandler } from './mcp'
 import * as members from './members'
 import { type OAuthEnv, authorize, oauthOptions, overLimit } from './oauth'
 import { authenticate } from './session'
+import { canConnectShippo, shippo } from './shippo'
 import { pruneChanges } from './store'
 import { reconcileTombstones } from './tombstones'
 
@@ -57,7 +58,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
       ? { providerUrl: config.issuer, applications: auth.session.apps ?? [] }
       : undefined
 
-    return withCookie(json({ signInAvailable: config !== null, user, switcher }), auth.setCookie)
+    return withCookie(json({ signInAvailable: config !== null, user, switcher, ...(user && canConnectShippo(env, user.subject) ? { shippoAvailable: true } : {}) }), auth.setCookie)
   }
 
   const code = JOIN_PATH.exec(path)?.[1]
@@ -69,7 +70,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 
   const labelId = LABEL_PATH.exec(path)?.[1]
   const labelPath = path === '/api/labels' || labelId !== undefined
-  if (!path.startsWith('/api/lists') && path !== '/api/invitations' && !labelPath && !code) {
+  const shippoPath = path === '/api/shippo' || path.startsWith('/api/shippo/')
+  if (!shippoPath && !path.startsWith('/api/lists') && path !== '/api/invitations' && !labelPath && !code) {
     return error(404, 'not_found', 'Not found.')
   }
 
@@ -77,7 +79,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (write && !isSameOrigin(request)) {
     return error(403, 'cross_origin', 'Cross-site request refused.')
   }
-  const auth = await authenticate(request, env, config, write)
+  const auth = await authenticate(request, env, config, write || shippoPath)
   if (auth.kind === 'limited') {
     return rateLimited()
   }
@@ -99,13 +101,17 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   const claim = () => members.claimWaitingShares(env, auth.session)
 
   let response: Response
-  if (path === '/api/invitations') {
+  if (shippoPath) {
+    response = await shippo(request, env, subject)
+  } else if (path === '/api/invitations') {
     response = method === 'GET' ? await authorityResponse(invitations, subject) : error(405, 'method_not_allowed', 'Method not allowed.')
   } else if (code) {
     response = method === 'POST' ? await links.join(env, auth.session, code) : error(405, 'method_not_allowed', 'Method not allowed.')
   } else if (path === '/api/labels' && method === 'GET') {
     response = await labels.index(env.DB, subject)
   } else if (path === '/api/labels' && method === 'POST') {
+    const owner = request.headers.get('X-Label-Owner')
+    if (owner !== null && owner !== encodeURIComponent(subject)) return error(409, 'account_changed', 'Your account changed. Reload before saving.')
     response = await labels.create(env.DB, subject, await readJson(request))
   } else if (labelId && method === 'GET') {
     response = await labels.show(env.DB, subject, labelId)

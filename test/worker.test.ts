@@ -1950,3 +1950,111 @@ describe('agent access (OAuth and MCP)', () => {
     expect(response.headers.get('Retry-After')).toBe('60')
   })
 })
+
+describe('personal Shippo connection', () => {
+  const token = 'shippo_test_' + 'example'.repeat(4)
+  const id = 'a'.repeat(32)
+  const zpl = '^XA^FO10,10^FDExample^FS^XZ'
+  const delivery = 'https://deliver.goshippo.com/example.zpl?Expires=4102444800&signature=private'
+  let calls: { path: string, method: string | undefined, authorization: string | null, redirect?: string }[]
+  let transaction: Record<string, unknown>
+
+  beforeEach(() => {
+    env.SHIPPO_ENCRYPTION_KEY = 'A'.repeat(43)
+    env.SHIPPO_OWNER_SUBJECT = '42'
+    calls = []
+    transaction = { object_id: id, object_created: '2026-01-05T00:00:00Z', status: 'SUCCESS', tracking_number: 'EXAMPLE',
+      label_url: delivery, label_file_type: 'ZPLII', address: 'private' }
+    const identityFetch = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input)
+      if (url.origin === ISSUER) return identityFetch(input, init)
+      const authorization = new Headers(init.headers).get('Authorization')
+      calls.push({ path: url.pathname + url.search, authorization, method: init.method, redirect: init.redirect })
+      if (input === delivery) return new Response(zpl)
+      if (input === delivery.replace('.zpl', '.pdf')) return new Response('%PDF-example')
+      if (url.hostname !== 'api.goshippo.com') throw new Error('unexpected network call')
+      if (authorization !== `ShippoToken ${token}`) return new Response('private', { status: 401 })
+      if (url.pathname === '/transactions/' + id) return Response.json(transaction)
+      return Response.json({ results: [transaction, { ...transaction, status: 'REFUNDED' }], next: 'https://other.example.test/' })
+    })
+  })
+
+  function connect(cookie: string, value = token) {
+    return call('/api/shippo', { cookie, method: 'PUT', body: JSON.stringify({ token: value }) })
+  }
+
+  it('keeps ciphertext only, limits data returned, pages by number and sends the key only to the API', async () => {
+    const cookie = await sessionFor()
+    const result = await connect(cookie)
+    expect(result.status).toBe(200)
+    expect(await result.json()).toEqual({ mode: 'test', labels: [{ id, date: '2026-01-05', tracking: 'EXAMPLE', format: 'zpl' }], hasNext: true })
+    const row = await env.DB.prepare('SELECT * FROM shippo_connections').first()
+    expect(row).toBeTruthy()
+    expect(JSON.stringify(row)).not.toContain(token)
+    const replacement = await connect(cookie, token + 'refused')
+    expect(replacement.status).toBe(422)
+    expect(await replacement.text()).not.toContain('private')
+    expect((await call('/api/shippo/labels?page=2', { cookie })).status).toBe(200)
+    expect(calls.at(-1)?.path).toBe('/transactions/?page=2&results=20')
+    const file = await call('/api/shippo/labels/' + id, { cookie })
+    expect(file.headers.get('Cache-Control')).toContain('no-store')
+    expect(await file.text()).toBe(zpl)
+    expect(calls.at(-2)?.authorization).toBe(`ShippoToken ${token}`)
+    expect(calls.at(-1)?.authorization).toBeNull()
+    expect(calls.every((entry) => entry.method === 'GET' && entry.redirect === 'error')).toBe(true)
+    expect((await call('/api/shippo', { cookie, method: 'DELETE' })).status).toBe(204)
+    expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
+    expect((await call('/api/shippo/labels', { cookie })).status).toBe(409)
+  })
+
+  it('passes original PDFs through as downloads and refuses mislabeled files', async () => {
+    const cookie = await sessionFor()
+    transaction.label_url = delivery.replace('.zpl', '.pdf')
+    transaction.label_file_type = 'PDF_4x6'
+    expect(await (await connect(cookie)).json()).toMatchObject({ labels: [{ format: 'pdf' }] })
+    const result = await call('/api/shippo/labels/' + id, { cookie })
+    expect(result.headers.get('X-Label-Format')).toBe('pdf')
+    expect(result.headers.get('Content-Disposition')).toContain('attachment')
+    expect(await result.text()).toBe('%PDF-example')
+    transaction.label_file_type = 'ZPLII'
+    expect((await call('/api/shippo/labels/' + id, { cookie })).status).toBe(422)
+  })
+
+  it('rejects a different account, expired authority, cross-site writes and missing deployment settings', async () => {
+    const cookie = await sessionFor()
+    expect((await call('/api/shippo')).status).toBe(401)
+    expect((await call('/api/shippo', { cookie, method: 'PUT', headers: { Origin: 'https://other.example.test' } })).status).toBe(403)
+    expect((await call('/api/shippo/labels', { cookie, method: 'POST' })).status).toBe(405)
+    expect((await call('/api/labels', { cookie, method: 'POST', headers: { 'X-Label-Owner': '7' } })).status).toBe(409)
+    delete env.SHIPPO_ENCRYPTION_KEY
+    expect((await connect(cookie)).status).toBe(404)
+    env.SHIPPO_ENCRYPTION_KEY = 'A'.repeat(43)
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const other = await sessionFor({ sub: '7', cv: 1 })
+    expect((await connect(other)).status).toBe(404)
+    expect((await call('/api/shippo/labels/' + id, { cookie: other })).status).toBe(404)
+    provider.status = 'down'
+    expect((await call('/api/shippo/labels', { cookie })).status).toBe(503)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('never follows untrusted or stale file links, checks the transaction and fails closed after a key change', async () => {
+    const cookie = await sessionFor()
+    await connect(cookie)
+    const file = () => call('/api/shippo/labels/' + id, { cookie })
+    transaction.label_url = 'https://other.example.test/example.zpl'
+    expect((await file()).status).toBe(404)
+    transaction.label_url = delivery.replace('4102444800', '1')
+    expect((await file()).status).toBe(410)
+    transaction.label_url = delivery
+    transaction.object_id = 'b'.repeat(32)
+    expect((await file()).status).toBe(404)
+    env.SHIPPO_ENCRYPTION_KEY = 'B'.repeat(43)
+    expect((await file()).status).toBe(409)
+    expect(calls).toHaveLength(4)
+    provider.tombstones = [{ id: 'deleted', subject: '42' }]
+    expect(await reconcileTombstones(env)).toEqual({ deleted: 1, failed: 0 })
+    expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
+  })
+})

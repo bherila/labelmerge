@@ -54,6 +54,7 @@ export function BackLink() {
  * unchanged; `keep` is whether leaving with changes would lose work, and so asks first.
  */
 export function useLabelSaving({ label, design, initial, startName, keep = true }: { label?: SavedLabel, design: SavedDesign, initial: SavedDesign | null, startName: string, keep?: boolean }) {
+  const { me } = useMe()
   const navigate = useNavigate()
   const [name, setName] = useState(startName)
   const [saved, setSaved] = useState({ name: label?.name ?? '', design: initial, version: label?.version ?? 0 })
@@ -109,7 +110,7 @@ export function useLabelSaving({ label, design, initial, startName, keep = true 
       setConflict(false)
       return
     }
-    const created = await api.createLabel({ name, design })
+    const created = await api.createLabel({ name, design }, me?.user?.subject)
     leaving.current = true
     await navigate(`/labels/${created.id}`, { replace: !asNew })
   }, 'Could not save the label.')
