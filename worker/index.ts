@@ -175,9 +175,6 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (path === '/auth/callback' && request.method === 'GET') {
       return await callback(request, env)
     }
-    if (path === '/auth/logout' && request.method === 'POST') {
-      return logout(request)
-    }
     if (path.startsWith('/api/')) {
       return await api(request, env, path)
     }
@@ -215,6 +212,11 @@ function providerFor(env: Env): OAuthProvider<Env> {
 
 export default {
   async fetch(request, env, context): Promise<Response> {
+    // Invalid site configuration can prevent OAuth metadata initialization. Local
+    // sign-out must still clear cookies in that case.
+    if (request.method === 'POST' && new URL(request.url).pathname === '/auth/logout') {
+      return withSecurityHeaders(logout(request, env))
+    }
     if (await overLimit(request, env)) {
       return withSecurityHeaders(rateLimited())
     }

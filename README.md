@@ -159,6 +159,11 @@ provider; the editor keeps unsaved changes and waits for **Try again**.
 A successful check sets a short-lived signed timestamp cookie bound to that session.
 Even if the response arrives after sign-out, the timestamp alone cannot sign anyone in.
 
+Sign out clears the session, status and pending sign-in cookies before the browser visits the
+identity provider's `/oauth/end-session`. That visit sends only the public client ID and the
+site root as the return address. If the provider is unavailable, local sign-out still takes
+effect. The next sign-in can use another account once provider sign-out finishes.
+
 The provider's name and email for each person who
 signs in are kept (table `people`) to show who owns and changed a list, and are deleted with
 the person.
