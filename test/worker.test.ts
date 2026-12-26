@@ -9,6 +9,7 @@ import { MAX_BODY_BYTES, readJson, safeReturnPath } from '../worker/http'
 import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
 import { pruneChanges } from '../worker/store'
+import { probeShippo } from '../worker/shippo'
 import { reconcileTombstones } from '../worker/tombstones'
 import { fakeD1 } from './d1'
 import { fakeKV } from './kv'
@@ -2039,6 +2040,28 @@ describe('personal Shippo connection', () => {
   function connect(cookie: string, value = token) {
     return call('/api/shippo', { cookie, method: 'PUT', body: JSON.stringify({ token: value }) })
   }
+
+  it('probes test labels without a connection, a live key or any identifying output', async () => {
+    expect(await probeShippo(token.replace('_test_', '_live_'))).toEqual({ status: 'test_key_required' })
+    expect(await probeShippo('')).toEqual({ status: 'test_key_required' })
+    expect(calls).toHaveLength(0)
+    expect(await probeShippo(token)).toEqual({ status: 'verified', successful: 1, supported: 1, format: 'zpl' })
+    expect(calls.map(({ path }) => path)).toEqual(['/transactions/?page=1&results=20', '/transactions/' + id, '/example.zpl?Expires=4102444800&signature=private'])
+    expect(calls.every(({ method, redirect }) => method === 'GET' && redirect === 'error')).toBe(true)
+    expect(calls.at(-1)?.authorization).toBeNull()
+    expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
+  })
+
+  it('distinguishes a successful list from a verified download and redacts failures', async () => {
+    transaction.label_url = 'https://other.example.test/example.zpl'
+    expect(await probeShippo(token)).toEqual({ status: 'listed_only', successful: 1, supported: 0 })
+    expect(calls).toHaveLength(1)
+    transaction.label_url = delivery.replace('4102444800', '1')
+    expect(await probeShippo(token)).toEqual({ status: 'download_failed' })
+    expect(await probeShippo(token + 'refused')).toEqual({ status: 'key_refused' })
+    vi.stubGlobal('fetch', () => { throw new Error(delivery) })
+    expect(await probeShippo(token)).toEqual({ status: 'request_failed' })
+  })
 
   it('keeps ciphertext only, limits data returned, pages by number and sends the key only to the API', async () => {
     const cookie = await sessionFor()
