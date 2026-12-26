@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type Entry, type Op, applyOps, normalizeListSettings } from '../src/lib/entries'
 import { signInReturnPath } from '../src/lib/signIn'
+import { decodeZpl } from '../src/lib/upload'
+import { readZplFile } from '../src/lib/zplFile'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
 import { MAX_BODY_BYTES, readJson, safeReturnPath } from '../worker/http'
@@ -2085,6 +2087,27 @@ describe('personal Shippo connection', () => {
     expect((await call('/api/shippo', { cookie, method: 'DELETE' })).status).toBe(204)
     expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
     expect((await call('/api/shippo/labels', { cookie })).status).toBe(409)
+  })
+
+  it('keeps a private edited ZPL copy after disconnect without changing the original', async () => {
+    const cookie = await sessionFor()
+    const { labels } = await (await connect(cookie)).json() as { labels: { id: string }[] }
+    const original = () => call('/api/shippo/labels/' + labels[0]!.id, { cookie })
+    const source = decodeZpl(new Uint8Array(await (await original()).arrayBuffer()))
+    const edited = source.zpl.replace('Example', 'Private copy')
+    expect(readZplFile(edited)?.labels).toHaveLength(1)
+    const design = { v: 1, kind: 'zpl', zpl: edited, bytes: source.bytes, density: 8, width: 4, height: 6, leaveOut: true }
+    const saved = await saveLabel(cookie, { design })
+    expect(saved.status).toBe(201)
+    const { label } = await saved.json() as { label: { id: string } }
+    expect(await (await original()).text()).toBe(zpl)
+    expect((await call('/api/shippo', { cookie, method: 'DELETE' })).status).toBe(204)
+    const path = '/api/labels/' + label.id
+    expect(await (await call(path, { cookie })).json()).toMatchObject({ label: { design } })
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const other = await sessionFor({ sub: '7', cv: 1 })
+    expect((await call(path, { cookie: other })).status).toBe(404)
+    expect(calls.every(({ method }) => method === 'GET')).toBe(true)
   })
 
   it('passes original PDFs through as downloads and refuses mislabeled files', async () => {
