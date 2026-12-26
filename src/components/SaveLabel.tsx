@@ -53,7 +53,14 @@ export function BackLink() {
  * The name, saving and "not saved yet" side of a label page. `initial` is the design that counts as
  * unchanged; `keep` is whether leaving with changes would lose work, and so asks first.
  */
-export function useLabelSaving({ label, design, initial, startName, keep = true }: { label?: SavedLabel, design: SavedDesign, initial: SavedDesign | null, startName: string, keep?: boolean }) {
+export function useLabelSaving({ label, design, initial, startName, keep = true, pendingEdit = false }: {
+  label?: SavedLabel
+  design: SavedDesign
+  initial: SavedDesign | null
+  startName: string
+  keep?: boolean
+  pendingEdit?: boolean
+}) {
   const { me } = useMe()
   const navigate = useNavigate()
   const [name, setName] = useState(startName)
@@ -62,7 +69,7 @@ export function useLabelSaving({ label, design, initial, startName, keep = true 
   const [problem, setProblem] = useState<string | null>(null)
   const [conflict, setConflict] = useState(false)
   const leaving = useRef(false)
-  const dirty = design !== saved.design || name !== saved.name
+  const dirty = pendingEdit || design !== saved.design || name !== saved.name
   const hold = dirty && keep
 
   useEffect(() => {
@@ -138,7 +145,7 @@ export function SaveLabelForm({ saving, returnTo, blocked = null }: { saving: Re
         className={`${card} flex flex-wrap items-end gap-2`}
         onSubmit={(event) => {
           event.preventDefault()
-          void save(false)
+          if (!busy && blocked === null) void save(false)
         }}
       >
         <label className="min-w-0 grow text-sm">
@@ -161,7 +168,7 @@ export function SaveLabelForm({ saving, returnTo, blocked = null }: { saving: Re
       {problem && (
         <div className="flex flex-col items-start gap-2">
           <Notice tone="error">{problem}</Notice>
-          {conflict && <button type="button" className={button} disabled={busy} onClick={() => void save(true)}>Save mine as a new label</button>}
+          {conflict && <button type="button" className={button} disabled={busy || blocked !== null} onClick={() => void save(true)}>Save mine as a new label</button>}
         </div>
       )}
     </>

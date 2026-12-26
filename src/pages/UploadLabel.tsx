@@ -122,7 +122,11 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
   const [draft, setDraft] = useState<string | null>(null)
   const [editProblem, setEditProblem] = useState('')
   const [design, setDesign] = useState(start.design)
-  const saving = useLabelSaving({ label, design, initial: label ? start.design : null, startName: start.name, keep: label !== undefined || start.fromShippo })
+  const saving = useLabelSaving({
+    label, design, initial: label ? start.design : null, startName: start.name,
+    keep: label !== undefined || start.fromShippo,
+    pendingEdit: draft !== null && draft !== design.zpl,
+  })
   const { busy, run, name } = saving
   const [module, setModule] = useState<typeof import('../lib/zplFile') | null>(null)
   const [failed, setFailed] = useState(false)
