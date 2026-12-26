@@ -11,6 +11,9 @@ export type Env = Omit<Cloudflare.Env, 'APP_URL'> & {
   OAUTH_CLIENT_SECRET?: string
   /** At least 32 random characters. Signs the session and sign-in cookies. */
   SESSION_SECRET?: string
+  /** Personal integration. Both secrets are required. The encryption key is 32 random bytes in base64url. */
+  SHIPPO_OWNER_SUBJECT?: string
+  SHIPPO_ENCRYPTION_KEY?: string
   /**
    * The RS256 private key (PKCS #8 PEM) that signs actor assertions for the provider's
    * application-requested invitations, and the key id the provider pinned its public half under.

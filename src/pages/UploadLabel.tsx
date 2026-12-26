@@ -5,7 +5,7 @@ import { NumberField } from '../components/NumberField'
 import { PX, useWidth } from '../components/Preview'
 import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
 import { DensitySelect, SizeFields, ZplHelp } from '../components/Thermal'
-import { Notice, button, card, primaryButton, smallButton } from '../components/ui'
+import { Notice, button, card, field, primaryButton, smallButton } from '../components/ui'
 import type { SavedLabel } from '../lib/api'
 import { downloadPdf, downloadZpl, fileBase, openPdf } from '../lib/browser'
 import { clamp } from '../lib/design'
@@ -18,6 +18,7 @@ import type { LabelPage, SettingsGroup, ZplFile } from '../lib/zplFile'
 const MAX_FILE_BYTES = 5_000_000
 
 interface Start {
+  fromShippo?: boolean
   name: string
   design: ZplUpload
   /** The file does not say how big its label is, so 4" × 6" is a guess. */
@@ -25,7 +26,7 @@ interface Start {
 }
 
 /** Read a chosen file, or say why it cannot be used. */
-async function openFile(file: File): Promise<Start> {
+export async function openFile(file: File): Promise<Start> {
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('This file is over 5 MB, which is more than this page can open.')
   }
@@ -118,8 +119,14 @@ const CHANGES: Record<SettingsGroup, string> = {
 
 export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, start: Start, picker?: React.ReactNode }) {
   const { me } = useMe()
+  const [draft, setDraft] = useState<string | null>(null)
+  const [editProblem, setEditProblem] = useState('')
   const [design, setDesign] = useState(start.design)
-  const saving = useLabelSaving({ label, design, initial: label ? start.design : null, startName: start.name, keep: label !== undefined })
+  const saving = useLabelSaving({
+    label, design, initial: label ? start.design : null, startName: start.name,
+    keep: label !== undefined || start.fromShippo,
+    pendingEdit: draft !== null && draft !== design.zpl,
+  })
   const { busy, run, name } = saving
   const [module, setModule] = useState<typeof import('../lib/zplFile') | null>(null)
   const [failed, setFailed] = useState(false)
@@ -142,6 +149,21 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
     change({ density: next, ...size })
   }
 
+  function applyDraft() {
+    if (!module || draft === null) return
+    try {
+      const parsed = module.readZplFile(draft)
+      if (!parsed || parsed.unfinished || parsed.labels.length > module.MAX_FILE_LABELS) {
+        setEditProblem('Enter complete, printable ZPL with up to 200 labels.')
+        return
+      }
+      change({ zpl: draft, leaveOut: true })
+      setDraft(null)
+    } catch {
+      setEditProblem('The updated ZPL could not be read.')
+    }
+  }
+
   async function makePdf() {
     const canvas = document.createElement('canvas')
     const pngs: Uint8Array[] = []
@@ -162,12 +184,29 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
     <main className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-4">
         {me?.user && <BackLink />}
-        <h1 className="text-xl font-semibold">{label ? 'ZPL label' : 'Upload a ZPL label'}</h1>
+        <h1 className="text-xl font-semibold">{start.fromShippo ? 'Shippo label' : label ? 'ZPL label' : 'Upload a ZPL label'}</h1>
         {picker}
+        {start.fromShippo && <Notice tone="info">Save a private copy to keep it here. Changes stay in this account. For address, routing or postage changes, replace the label in Shippo.</Notice>}
+        {me?.user && !bytes && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(zpl) && zpl.length <= MAX_SAVED_ZPL && (
+          draft === null
+            ? <button className={button + ' self-start'} disabled={!module || busy} onClick={() => { setDraft(zpl); setEditProblem('') }}>Edit ZPL</button>
+            : <div className={card}>
+              <label className="text-sm font-medium">ZPL source
+                <textarea className={field + ' font-mono'} spellCheck={false} rows={8} maxLength={MAX_SAVED_ZPL}
+                  value={draft} onChange={(event) => { setDraft(event.target.value); setEditProblem('') }} />
+              </label>
+              <p className="my-2 text-xs">Apply changes to update the preview and print controls. Keep carrier barcodes, addresses and postage intact.</p>
+              {editProblem && <Notice tone="error">{editProblem}</Notice>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button className={primaryButton} disabled={draft === zpl} onClick={applyDraft}>Apply changes</button>
+                <button className={button} onClick={() => setDraft(null)}>Cancel</button>
+              </div>
+            </div>
+        )}
         <SaveLabelForm
           saving={saving}
           returnTo="/labels/upload"
-          blocked={zpl.length > MAX_SAVED_ZPL ? 'This file is too large to save (over 500 KB), but you can still print it.' : null}
+          blocked={draft !== null ? 'Apply or cancel the ZPL edit first.' : zpl.length > MAX_SAVED_ZPL ? 'This file is too large to save (over 500 KB), but you can still print it.' : null}
         />
 
         <section aria-labelledby="size-heading" className={card}>
@@ -232,7 +271,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
       <section aria-label="Preview" className="order-first lg:sticky lg:top-6 lg:order-none lg:self-start">
         {failed || (module && !file)
           ? <Notice tone="error">The preview could not be loaded. Reload the page to try again.</Notice>
-          : <Pager file={file} pages={pages} width={width} height={height} />}
+          : <Pager key={file?.labels.length} file={file} pages={pages} width={width} height={height} />}
       </section>
     </main>
   )

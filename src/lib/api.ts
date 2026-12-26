@@ -2,8 +2,19 @@ import type { AppSwitcherConfig } from 'bwh-auth'
 import type { Entry, ListSettings, Op } from './entries'
 import type { SavedDesign } from './upload'
 
+export interface ShippoLabel {
+  id: string
+  date: string | null
+  tracking: string | null
+  format: 'pdf' | 'png' | 'zpl' | null
+}
+
+export type ShippoMode = 'test' | 'live'
+export interface ShippoPage { labels: ShippoLabel[], hasNext: boolean }
+
 export interface Me {
   signInAvailable: boolean
+  shippoAvailable?: boolean
   switcher?: AppSwitcherConfig
   user: { subject: string, name: string, email: string } | null
 }
@@ -135,6 +146,10 @@ const label = (body: { label: SavedLabel }) => body.label
 const list = (body: { list: ListDetail }) => body.list
 
 export const api = {
+  shippo: () => request<{ mode: ShippoMode | null }>('/api/shippo'),
+  connectShippo: (token: string) => request<ShippoPage & { mode: ShippoMode }>('/api/shippo', { method: 'PUT', body: JSON.stringify({ token }) }),
+  disconnectShippo: () => request<void>('/api/shippo', { method: 'DELETE' }),
+  shippoLabels: (page: number) => request<ShippoPage>('/api/shippo/labels?page=' + page),
   me: () => request<Me>('/api/me'),
   applicationArtwork: () => request<Pick<AppSwitcherConfig, 'artwork'>>('/api/application-artwork'),
   lists: () => request<{ lists: ListSummary[] }>('/api/lists').then((body) => body.lists),
@@ -162,7 +177,9 @@ export const api = {
     request<{ members: Member[] } | undefined>(`/api/lists/${id}/members/${memberId}`, { method: 'DELETE' }).then((body) => body?.members ?? []),
   labels: () => request<{ labels: LabelSummary[] }>('/api/labels').then((body) => body.labels),
   label: (id: string) => request<{ label: SavedLabel }>(`/api/labels/${id}`).then(label),
-  createLabel: (input: { name: string, design: SavedDesign }) => request<{ label: SavedLabel }>('/api/labels', { method: 'POST', body: JSON.stringify(input) }).then(label),
+  createLabel: (input: { name: string, design: SavedDesign }, owner?: string) => request<{ label: SavedLabel }>('/api/labels', {
+    method: 'POST', body: JSON.stringify(input), headers: owner ? { 'X-Label-Owner': encodeURIComponent(owner) } : {},
+  }).then(label),
   saveLabel: (id: string, input: { name: string, design: SavedDesign, version: number }) =>
     request<{ label: SavedLabel }>(`/api/labels/${id}`, { method: 'PUT', body: JSON.stringify(input) }).then(label),
   removeLabel: (id: string) => request<void>(`/api/labels/${id}`, { method: 'DELETE' }),

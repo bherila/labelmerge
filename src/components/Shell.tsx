@@ -106,6 +106,7 @@ function Account() {
   return (
     <div className="ml-auto flex min-w-0 items-center gap-2 text-sm">
       <span className="truncate text-slate-700 dark:text-slate-300" title={me.user.email}>{me.user.name || me.user.email}</span>
+      {me.shippoAvailable && <Link className={outline} to="/settings/shippo">Shippo</Link>}
       <form method="post" action="/auth/logout" className="shrink-0">
         <button type="submit" className={outline}>
           <LogOut className="size-4" aria-hidden />

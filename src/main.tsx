@@ -13,6 +13,7 @@ import { Labels } from './pages/Labels'
 import { ListEditor } from './pages/ListEditor'
 import { Lists } from './pages/Lists'
 import { QuickLabels } from './pages/QuickLabels'
+import { Shippo } from './pages/Shippo'
 import { UploadLabel } from './pages/UploadLabel'
 import './styles.css'
 
@@ -47,6 +48,7 @@ const router = createBrowserRouter([
       { path: 'lists', element: <SignedIn fallback={<ListsPageSkeleton />}><Lists /></SignedIn> },
       { path: 'lists/:id', element: <SignedIn fallback={<EditorSkeleton />}><ListEditor /></SignedIn> },
       { path: 'labels', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><Labels /></SignedIn> },
+      { path: 'settings/shippo', element: <SignedIn fallback={<ListsPageSkeleton title="Shippo" />}><Shippo /></SignedIn> },
       { path: 'labels/new', element: <LabelEditor /> },
       { path: 'labels/upload', element: <UploadLabel /> },
       { path: 'labels/:id', element: <SignedIn fallback={<ListsPageSkeleton title="Single labels" />}><LabelEditor /></SignedIn> },

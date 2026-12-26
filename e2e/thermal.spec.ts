@@ -162,6 +162,75 @@ test('a label is saved, reopened, and a save over a newer version is refused wit
   await expect(page.getByLabel('Label name')).toHaveValue('Return address')
 })
 
+async function openSavedZpl(page: Page, zpl: string) {
+  const design = { v: 1, kind: 'zpl', zpl, bytes: false, density: 8, width: 4, height: 3, leaveOut: true }
+  const label = { id: ID, name: 'Example shipment', design, version: 1 }
+  await page.route('**/api/me', route => route.fulfill({ json: member }))
+  await page.route('**/api/labels', route => route.fulfill({ json: { labels: [] } }))
+  await page.route(`**/api/labels/${ID}`, route => route.fulfill({ json: { label } }))
+  await page.goto(`/labels/${ID}`)
+  await expect(page.getByRole('button', { name: 'Edit ZPL' })).toBeEnabled()
+}
+
+test('unapplied ZPL edits on a saved label guard reload and navigation until cancelled', async ({ page }) => {
+  const original = '^XA^FO20,20^FDOriginal^FS^XZ'
+  await openSavedZpl(page, original)
+  const canUnload = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  const source = page.getByLabel('ZPL source')
+  const back = page.getByRole('link', { name: 'All labels' })
+  await page.getByRole('button', { name: 'Edit ZPL' }).click()
+  expect(await canUnload()).toBe(true)
+  await source.fill('unfinished')
+  await expect.poll(canUnload).toBe(false)
+  await expect(page.getByText(/Changes not saved\./)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  const prompts: string[] = []
+  page.on('dialog', dialog => {
+    prompts.push(dialog.type())
+    return dialog.dismiss()
+  })
+  await back.click()
+  await expect.poll(() => prompts).toEqual(['confirm'])
+  await expect(source).toHaveValue('unfinished')
+  await source.fill(original)
+  await expect.poll(canUnload).toBe(true)
+  await source.fill('unfinished')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect.poll(canUnload).toBe(true)
+  await back.click()
+  await expect(page).toHaveURL(/\/labels$/)
+  expect(prompts).toEqual(['confirm'])
+})
+
+test('saving a conflicting label as a copy waits for pending ZPL edits', async ({ page }) => {
+  await openSavedZpl(page, '^XA^FO20,20^FDOriginal^FS^XZ')
+  await page.route(`**/api/labels/${ID}`, route => route.fulfill({ status: 409, json: { error: 'conflict', message: 'Changed in another tab.' } }))
+  await page.getByLabel('Label name').fill('My copy')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  const copy = page.getByRole('button', { name: 'Save mine as a new label' })
+  await expect(copy).toBeEnabled()
+  await page.getByRole('button', { name: 'Edit ZPL' }).click()
+  await page.getByLabel('ZPL source').fill('^XA^FO20,20^FDChanged^FS^XZ')
+  await expect(copy).toBeDisabled()
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(copy).toBeEnabled()
+})
+
+test('applying shorter ZPL from page two renders the remaining label', async ({ page }) => {
+  const first = '^XA^PW812^LL609^FO20,20^A0N,60,60^FDFirst^FS^XZ'
+  await openSavedZpl(page, first + first.replace('First', 'Second'))
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Label 2 of 2')).toBeVisible()
+  await expect.poll(() => ink(page, 'Preview of label 2')).toBeGreaterThan(0.001)
+  await page.getByRole('button', { name: 'Edit ZPL' }).click()
+  await page.getByLabel('ZPL source').fill(first)
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
+  await expect(page.getByRole('img', { name: 'Preview of label 1' })).toHaveAttribute('aria-busy', 'false')
+  await expect.poll(() => ink(page, 'Preview of label 1')).toBeGreaterThan(0.001)
+  await expect(page.getByText(/This label could not be drawn/)).toHaveCount(0)
+})
+
 test('an uploaded ZPL file is shown label by label, printed and kept through signing in', async ({ page }) => {
   await open(page, guest)
   await page.getByRole('link', { name: 'Single labels' }).click()

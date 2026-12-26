@@ -48,6 +48,26 @@ label. Live at
 - **AI assistants** can import, read, edit and share lists over [MCP](https://modelcontextprotocol.io/),
   and hand you links to print (see below).
 
+## Personal Shippo connection
+
+The optional **Shippo** link in the signed-in header opens `/settings/shippo`. Only the configured
+subject can connect, replace a key or disconnect. Use a dedicated test key first. A live key has
+purchase authority at Shippo. The Worker only reads transactions and downloads existing labels.
+It does not offer a purchase endpoint or expose credentials to assistants.
+
+The Worker verifies the key before storing it and returns only the connection mode and selected
+label metadata. Opening a label requests a fresh file link and fetches it without the API key.
+Files from unsupported hosts, redirects and expired links are refused. ZPL opens in the viewer.
+Choose **Edit ZPL** on a text label, apply the changes, then save your private copy. For shipping
+changes, replace the original with the carrier. PDF and PNG labels download in their original
+format. Files can contain personal addresses. Disconnecting deletes the stored key and leaves
+saved copies in place. Revoke the key in Shippo to invalidate it there.
+
+Apply migration `0006` before enabling the feature. Configure both optional Worker secrets below.
+The encryption key must be independent of sign-in secrets. Disconnect and revoke the Shippo key
+before rotating the encryption key or changing the owner. Reconnect afterwards. Loss of the
+encryption key requires replacing the connection.
+
 ## Printing ZPL
 
 The ZPL file has to reach the printer unchanged, for example `lpr -l -P PRINTER_NAME label.zpl`.
@@ -104,6 +124,7 @@ One [Cloudflare Worker](https://developers.cloudflare.com/workers/) with static 
 | `/api/labels[/:id]` | `worker/labels.ts`: designed and uploaded labels, private to their owner |
 | `/api/application-artwork`, `/api/application-icons/:digest.png` | `worker/artwork.ts` matches signed-in shortcuts and serves verified public icons |
 | `/api/lists/:id/members[/:memberId]` | `worker/members.ts`: sharing |
+| `/api/shippo`, `/api/shippo/labels[/:id]` | Personal connection settings and read-only label access |
 | `/api/invitations`, `/api/lists/:id/members/:memberId/invitation` | `worker/invitations.ts`: invitations to labelmerge, sent by the identity provider |
 | `/.well-known/oauth-*`, `/oauth/register`, `/oauth/token` | [`@cloudflare/workers-oauth-provider`](https://github.com/cloudflare/workers-oauth-provider): agent OAuth (RFC 8414 and 9728 discovery, dynamic and metadata-document clients, PKCE S256, RFC 8707 resource binding) |
 | `/oauth/authorize` | `worker/oauth.ts`: the site's own sign-in, then a consent page |
@@ -250,6 +271,8 @@ Worker secrets, set once with `wrangler secret put <NAME>`:
 | --- | --- |
 | `OAUTH_ISSUER` | the identity provider's issuer origin |
 | `OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET` | a confidential authorization-code client whose redirect URI is `<APP_URL>/auth/callback` |
+| `SHIPPO_OWNER_SUBJECT` | Optional exact subject of one user at the configured issuer |
+| `SHIPPO_ENCRYPTION_KEY` | Optional independent 32-byte random key encoded as unpadded base64url, kept outside D1 |
 | `SESSION_SECRET` | at least 32 random characters; rotating it signs everyone out |
 | `INVITATION_PRIVATE_KEY`, `INVITATION_KEY_ID` | optional: the RS256 private key (PKCS #8 PEM) that signs invitation actor assertions, and the key id the provider pinned its public half under. Without both, nobody can invite |
 

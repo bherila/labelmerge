@@ -260,6 +260,7 @@ export async function rememberPerson(db: D1Database, person: Person): Promise<vo
 export async function forgetPerson(db: D1Database, subject: string): Promise<void> {
   await db.batch([
     db.prepare('DELETE FROM lists WHERE owner_subject = ?').bind(subject),
+    db.prepare('DELETE FROM shippo_connections WHERE owner_subject = ?').bind(subject),
     db.prepare('DELETE FROM labels WHERE owner_subject = ?').bind(subject),
     db.prepare('DELETE FROM list_members WHERE subject = ?').bind(subject),
     db.prepare('DELETE FROM invitations WHERE invited_by = ?').bind(subject),
