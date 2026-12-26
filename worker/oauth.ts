@@ -1,7 +1,7 @@
 import { AuthorizationError, CimdFetchError, type ConsentDescription, type OAuthHelpers, type OAuthProviderOptions, OAuthError, getOAuthApi } from '@cloudflare/workers-oauth-provider'
 
 import { type Env, providerConfig } from './env'
-import { error } from './http'
+import { error, escapeHtml as escape, navigate } from './http'
 import { identityStatus, stillVouched } from './provider'
 import { authenticate } from './session'
 
@@ -112,8 +112,6 @@ export async function revokeAllGrants(env: Env, subject: string): Promise<void> 
   } while (cursor)
 }
 
-const escape = (value: string) => value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
-
 function page(title: string, body: string, status = 200, headers = new Headers()): Response {
   headers.set('Content-Type', 'text/html; charset=utf-8')
   const html = `<!doctype html>
@@ -150,20 +148,7 @@ function returnToClient(redirectTo: string, headers: Headers): Response {
     return new Response(null, { status: 302, headers })
   }
 
-  headers.delete('Location')
-  headers.set('Content-Type', 'text/html; charset=utf-8')
-  headers.set('Cache-Control', 'no-store')
-  headers.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-  const target = escape(url.href)
-
-  return new Response(`<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="refresh" content="0;url=${target}">
-<title>Returning to your app</title>
-<p><a href="${target}" rel="noreferrer">Continue to your app</a></p>
-</html>`, { headers })
+  return navigate(url, headers, 'Returning to your app', 'Continue to your app')
 }
 
 function consentPage(details: ConsentDescription, handle: string, requested: string[]): string {

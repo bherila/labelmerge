@@ -54,21 +54,20 @@ export function providerConfig(env: Env): ProviderConfig | null {
     return null
   }
 
-  let parsed: URL
-  try {
-    parsed = new URL(issuer)
-  } catch {
+  const parsed = URL.parse(issuer)
+  const app = URL.parse(env.APP_URL)
+  if (!parsed || !app || app.username || app.password || (app.protocol !== 'https:' && !isLoopback(app))) {
     return null
   }
   // A standalone issuer is a bare HTTPS origin; refuse anything else rather than guess. Plain
   // HTTP is accepted only from a loopback provider while the app itself runs on loopback, for
   // `pnpm dev` with scripts/dev-provider.mjs.
-  const secure = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopback(parsed) && isLoopback(new URL(env.APP_URL)))
+  const secure = parsed.protocol === 'https:' || (isLoopback(parsed) && isLoopback(app))
   if (!secure || parsed.origin !== issuer.replace(/\/$/, '')) {
     return null
   }
 
-  return { issuer: parsed.origin, clientId, clientSecret, redirectUri: new URL('/auth/callback', env.APP_URL).toString() }
+  return { issuer: parsed.origin, clientId, clientSecret, redirectUri: new URL('/auth/callback', app).toString() }
 }
 
 function isLoopback(url: URL): boolean {

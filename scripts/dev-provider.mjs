@@ -39,6 +39,15 @@ const identity = (sub) => {
 
 createServer(async (req, res) => {
   const url = new URL(req.url, ISSUER)
+  if (url.pathname === '/oauth/end-session' && req.method === 'GET') {
+    // This stand-in asks who to sign in on every visit. Return only to the local app root.
+    const home = URL.parse(url.searchParams.get('post_logout_redirect_uri') ?? '')
+    if (url.searchParams.get('client_id') !== CLIENT_ID || home?.protocol !== 'http:'
+        || !['localhost', '127.0.0.1', '[::1]'].includes(home.hostname) || home.href !== home.origin + '/') {
+      return send(res, 400, '<p>Unknown client or return address.</p>')
+    }
+    return send(res, 303, '', { Location: home.href })
+  }
   if (url.pathname === '/oauth/authorize' && req.method === 'GET') {
     const params = url.searchParams
     if (params.get('client_id') !== CLIENT_ID || params.get('code_challenge_method') !== 'S256') {

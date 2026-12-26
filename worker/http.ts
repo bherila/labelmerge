@@ -11,7 +11,8 @@ const SECURITY_HEADERS: Record<string, string> = {
 export function withSecurityHeaders(response: Response): Response {
   const result = new Response(response.body, response)
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    // A page with its own policy (the OAuth consent page) keeps it.
+    // Keep the tighter policies of consent and navigation pages.
+    if (name === 'Referrer-Policy' && result.headers.get(name) === 'no-referrer') continue
     if (name !== 'Content-Security-Policy' || !result.headers.has(name)) {
       result.headers.set(name, value)
     }
@@ -45,6 +46,28 @@ export function redirect(location: string, cookies: string[] = []): Response {
   }
 
   return new Response(null, { status: 303, headers })
+}
+
+export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
+
+// Chromium enforces form-action across redirects. Finish the POST here, then navigate
+// with a fresh GET to a trusted web URL. The link also works with auto-refresh disabled.
+export function navigate(url: URL, headers: Headers, title: string, link: string): Response {
+  headers.set('Referrer-Policy', 'no-referrer')
+  headers.delete('Location')
+  headers.set('Content-Type', 'text/html; charset=utf-8')
+  headers.set('Cache-Control', 'no-store')
+  headers.set('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+  const target = escapeHtml(url.href)
+
+  return new Response(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${target}">
+<title>${escapeHtml(title)}</title>
+<p><a href="${target}" rel="noreferrer">${escapeHtml(link)}</a></p>
+</html>`, { headers })
 }
 
 export function readCookie(request: Request, name: string): string | undefined {

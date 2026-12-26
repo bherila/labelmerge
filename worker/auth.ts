@@ -1,6 +1,6 @@
 import { randomToken, safeEqual, seal, sha256base64url, unseal } from './crypto'
 import { type Env, providerConfig, sessionSecret } from './env'
-import { clearCookie, cookie, error, isSameOrigin, readCookie, redirect, safeReturnPath } from './http'
+import { clearCookie, cookie, error, isSameOrigin, navigate, readCookie, redirect, safeReturnPath } from './http'
 import { ProviderError, authorizeUrl, exchangeCode, fetchIdentity, requiresResponseIssuer } from './provider'
 import { SESSION_COOKIE, STATUS_COOKIE, newSession, sessionCookie } from './session'
 import { claimLinks, listOfJoinPath } from './links'
@@ -119,11 +119,23 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   }
 }
 
-/** POST /auth/logout. Ends this site's session only; the provider session is the provider's. */
-export function logout(request: Request): Response {
+/** POST /auth/logout. End local sign-in even if provider sign-out is unavailable. */
+export function logout(request: Request, env: Env): Response {
   if (!isSameOrigin(request)) {
     return error(403, 'cross_origin', 'Cross-site request refused.')
   }
 
-  return redirect('/', [clearCookie(SESSION_COOKIE), clearCookie(STATUS_COOKIE)])
+  const cookies = [clearCookie(SESSION_COOKIE), clearCookie(STATUS_COOKIE), clearCookie(FLOW_COOKIE)]
+  const config = providerConfig(env)
+  if (!config) {
+    return redirect('/', cookies)
+  }
+
+  const target = new URL('/oauth/end-session', config.issuer)
+  target.searchParams.set('client_id', config.clientId)
+  target.searchParams.set('post_logout_redirect_uri', new URL('/', config.redirectUri).href)
+  const headers = new Headers()
+  for (const cookie of cookies) headers.append('Set-Cookie', cookie)
+
+  return navigate(target, headers, 'Signing out', 'Continue signing out at the identity provider')
 }

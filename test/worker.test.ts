@@ -562,6 +562,62 @@ describe('sign-in', () => {
     expect(cookiesFrom(response)['__Host-labelmerge_status']).toBe('')
   })
 
+  it('finishes the same-origin POST before a fresh provider GET with no account or return data', async () => {
+    const clientId = 'label & "<app>"'
+    env = { ...env, OAUTH_CLIENT_ID: clientId }
+    const response = await call('/auth/logout?return=https://other.example.test/&client_id=other', {
+      method: 'POST', cookie: await sessionFor(), body: 'post_logout_redirect_uri=https://other.example.test/',
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.has('Location')).toBe(false)
+    expect(response.headers.get('Content-Type')).toContain('text/html')
+    expect(response.headers.get('Cache-Control')).toContain('no-store')
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+    expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'none'")
+    expect(cookiesFrom(response)).toEqual({
+      '__Host-labelmerge_session': '', '__Host-labelmerge_status': '', '__Host-labelmerge_signin': '',
+    })
+    for (const cookie of response.headers.getSetCookie()) expect(cookie).toContain('Max-Age=0')
+    const html = await response.text()
+    const target = /<meta http-equiv="refresh" content="0;url=([^"]+)">/.exec(html)?.[1]
+    expect(target).toBeTruthy()
+    expect(html).toContain(`href="${target}" rel="noreferrer"`)
+    expect(html).not.toMatch(/other\.example|secret-1|jane@|<app>|<script|<form/)
+    const url = new URL(target!.replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code))))
+    expect(url.origin + url.pathname).toBe(ISSUER + '/oauth/end-session')
+    expect([...url.searchParams]).toEqual([['client_id', clientId], ['post_logout_redirect_uri', APP + '/']])
+    expect(url.hash).toBe('')
+    expect(provider.calls).toEqual([])
+  })
+
+  it('never signs out on GET or on untrusted or missing origin evidence', async () => {
+    const attempts: RequestInit[] = [
+      {}, { method: 'POST' }, { method: 'POST', headers: { Origin: 'null' } },
+      { method: 'POST', headers: { Origin: 'https://other.example.test', 'Sec-Fetch-Site': 'same-origin' } },
+    ]
+    for (const init of attempts) {
+      const response = await worker.fetch(new Request(APP + '/auth/logout', init) as never, env, executionContext())
+      expect([403, 404]).toContain(response.status)
+      expect(response.headers.getSetCookie()).toHaveLength(0)
+      expect(await response.text()).not.toContain('end-session')
+    }
+  })
+
+  it.each([
+    { OAUTH_CLIENT_SECRET: '' }, { OAUTH_ISSUER: 'https://identity.example.test/override' },
+    { OAUTH_ISSUER: 'http://identity.example.test' }, { APP_URL: 'broken' },
+    { APP_URL: 'http://labels.example.test' },
+  ])('still clears local cookies without safe provider settings: %o', async (settings) => {
+    env = { ...env, ...settings }
+    const response = await call('/auth/logout', { method: 'POST', cookie: await sessionFor() })
+    expect(response.status).toBe(303)
+    expect(response.headers.get('Location')).toBe('/')
+    expect(cookiesFrom(response)).toEqual({
+      '__Host-labelmerge_session': '', '__Host-labelmerge_status': '', '__Host-labelmerge_signin': '',
+    })
+    expect(provider.calls).toEqual([])
+  })
+
   it('offers no sign-in when it is not configured', async () => {
     env = { ...makeEnv(), OAUTH_CLIENT_SECRET: undefined } as Env
     expect(await (await call('/api/me')).json()).toEqual({ signInAvailable: false, user: null })
