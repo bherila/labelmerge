@@ -271,7 +271,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
       <section aria-label="Preview" className="order-first lg:sticky lg:top-6 lg:order-none lg:self-start">
         {failed || (module && !file)
           ? <Notice tone="error">The preview could not be loaded. Reload the page to try again.</Notice>
-          : <Pager file={file} pages={pages} width={width} height={height} />}
+          : <Pager key={file?.labels.length} file={file} pages={pages} width={width} height={height} />}
       </section>
     </main>
   )

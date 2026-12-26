@@ -216,6 +216,21 @@ test('saving a conflicting label as a copy waits for pending ZPL edits', async (
   await expect(copy).toBeEnabled()
 })
 
+test('applying shorter ZPL from page two renders the remaining label', async ({ page }) => {
+  const first = '^XA^PW812^LL609^FO20,20^A0N,60,60^FDFirst^FS^XZ'
+  await openSavedZpl(page, first + first.replace('First', 'Second'))
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Label 2 of 2')).toBeVisible()
+  await expect.poll(() => ink(page, 'Preview of label 2')).toBeGreaterThan(0.001)
+  await page.getByRole('button', { name: 'Edit ZPL' }).click()
+  await page.getByLabel('ZPL source').fill(first)
+  await page.getByRole('button', { name: 'Apply changes' }).click()
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
+  await expect(page.getByRole('img', { name: 'Preview of label 1' })).toHaveAttribute('aria-busy', 'false')
+  await expect.poll(() => ink(page, 'Preview of label 1')).toBeGreaterThan(0.001)
+  await expect(page.getByText(/This label could not be drawn/)).toHaveCount(0)
+})
+
 test('an uploaded ZPL file is shown label by label, printed and kept through signing in', async ({ page }) => {
   await open(page, guest)
   await page.getByRole('link', { name: 'Single labels' }).click()
