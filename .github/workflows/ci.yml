@@ -31,6 +31,9 @@ jobs:
       - name: Verify deployment output with a synthetic namespace
         run: pnpm run build:deploy
         env:
+          TOOLBOX_URL: 'https://tools.example.test/#find'
           OAUTH_KV_ID: '00000000000000000000000000000000'
+      - name: Verify public directory link in the browser bundle
+        run: grep -rFq --include='*.js' 'https://tools.example.test/#find' .cloudflare/output/v1/workers/default/assets
       - run: pnpm exec playwright install --with-deps --only-shell chromium
       - run: pnpm test:browser

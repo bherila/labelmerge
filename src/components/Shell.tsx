@@ -7,6 +7,7 @@ import { api } from '../lib/api'
 import { signInHref, useMe } from '../lib/me'
 import { Mark } from './Illustrations'
 import { Bone } from './Skeleton'
+import { ToolboxLink } from './ToolboxLink'
 import { Notice } from './ui'
 
 const SIGN_IN_MESSAGES: Record<string, string> = {
@@ -38,7 +39,10 @@ export function Shell() {
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-4">
             <div>
-              <Link to="/" className="inline-flex items-center gap-2 text-lg font-semibold"><Mark className="size-6" />labelmerge</Link>
+              <div className="flex items-center gap-4">
+                <Link to="/" className="inline-flex items-center gap-2 text-lg font-semibold"><Mark className="size-6" />labelmerge</Link>
+                <ToolboxLink />
+              </div>
               <p className="text-sm text-slate-600 dark:text-slate-400">Labels for Avery sheets and thermal printers, made in your browser.</p>
             </div>
             {me && (
