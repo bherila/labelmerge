@@ -2017,11 +2017,13 @@ describe('personal Shippo connection', () => {
   const delivery = 'https://deliver.goshippo.com/example.zpl?Expires=4102444800&signature=private'
   let calls: { path: string, method: string | undefined, authorization: string | null, redirect?: string }[]
   let transaction: Record<string, unknown>
+  let refreshed: Record<string, unknown> | undefined
 
   beforeEach(() => {
     env.SHIPPO_ENCRYPTION_KEY = 'A'.repeat(43)
     env.SHIPPO_OWNER_SUBJECT = '42'
     calls = []
+    refreshed = undefined
     transaction = { object_id: id, object_created: '2026-01-05T00:00:00Z', status: 'SUCCESS', tracking_number: 'EXAMPLE',
       label_url: delivery, label_file_type: 'ZPLII', address: 'private' }
     const identityFetch = globalThis.fetch
@@ -2034,7 +2036,7 @@ describe('personal Shippo connection', () => {
       if (input === delivery.replace('.zpl', '.pdf')) return new Response('%PDF-example')
       if (url.hostname !== 'api.goshippo.com') throw new Error('unexpected network call')
       if (authorization !== `ShippoToken ${token}`) return new Response('private', { status: 401 })
-      if (url.pathname === '/transactions/' + id) return Response.json(transaction)
+      if (url.pathname === '/transactions/' + id) return Response.json(refreshed ?? transaction)
       return Response.json({ results: [transaction, { ...transaction, status: 'REFUNDED' }], next: 'https://other.example.test/' })
     })
   })
@@ -2052,6 +2054,13 @@ describe('personal Shippo connection', () => {
     expect(calls.every(({ method, redirect }) => method === 'GET' && redirect === 'error')).toBe(true)
     expect(calls.at(-1)?.authorization).toBeNull()
     expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
+  })
+
+  it('rejects a valid download if the file type changed since listing, like the viewer', async () => {
+    refreshed = { ...transaction, label_url: delivery.replace('.zpl', '.pdf'), label_file_type: 'PDF_4x6' }
+    expect(await probeShippo(token)).toEqual({ status: 'download_failed' })
+    expect(calls).toHaveLength(3)
+    expect(calls.at(-1)?.authorization).toBeNull()
   })
 
   it('distinguishes a successful list from a verified download and redacts failures', async () => {

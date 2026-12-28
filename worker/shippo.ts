@@ -135,8 +135,8 @@ export async function probeShippo(token: string) {
     if (!first) return { status: 'listed_only', ...counts }
     const file = await download(token, first.id)
     await file.body?.cancel()
-    if (!file.ok) return { status: 'download_failed' }
-    return { status: 'verified', ...counts, format: file.headers.get('X-Label-Format') }
+    if (!file.ok || file.headers.get('X-Label-Format') !== first.format) return { status: 'download_failed' }
+    return { status: 'verified', ...counts, format: first.format }
   } catch (cause) {
     if (cause instanceof BadRequest && cause.code === 'key_refused') return { status: 'key_refused' }
     return { status: 'request_failed' }
