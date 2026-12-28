@@ -7,7 +7,7 @@ import { LabelCanvas, elementName } from '../components/LabelCanvas'
 import { NumberField } from '../components/NumberField'
 import { ListsPageSkeleton } from '../components/Skeleton'
 import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
-import { DensityField, SizeFields, ZplHelp } from '../components/Thermal'
+import { DensityField, LetterProof, SizeFields, ZplHelp } from '../components/Thermal'
 import { Notice, button, card, dangerButton, primaryButton, smallButton } from '../components/ui'
 import { ApiError, type SavedLabel, api } from '../lib/api'
 import { downloadPdf, downloadZpl, fileBase, measureInBrowser, openPdf } from '../lib/browser'
@@ -122,10 +122,10 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const makePdf = async () => {
+  const makePdf = async (letterProof = false) => {
     const png = await zplPng(designZpl(design, density, measureInBrowser).zpl, density)
 
-    return (await renderPdf({ type: 'image', pngs: [png], width: design.width, height: design.height })).bytes
+    return (await renderPdf({ type: 'image', letterProof, pngs: [png], width: design.width, height: design.height })).bytes
   }
 
   const empty = design.elements.length === 0
@@ -225,6 +225,8 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
               <Download className="size-4" aria-hidden />Download PDF
             </button>
           </div>
+          <LetterProof width={design.width} height={design.height} disabled={empty || busy}
+            onClick={() => void run(() => downloadPdf(() => makePdf(true), `${filename}-letter-proof.pdf`), 'Could not make the PDF.')} />
           <ZplHelp filename={`${filename}.zpl`} />
         </section>
       </div>

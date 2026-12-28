@@ -68,6 +68,13 @@ The encryption key must be independent of sign-in secrets. Disconnect and revoke
 before rotating the encryption key or changing the owner. Reconnect afterwards. Loss of the
 encryption key requires replacing the connection.
 
+## Proof a thermal label on plain paper
+
+Choose **Download Letter proof** in a thermal address list, the designer or the ZPL viewer.
+Print the PDF on US Letter at **Actual size (100%)**. Each label is centered on its own sheet.
+Cut between the matching marks. The half-inch margins leave room for the marks, so the largest
+label is 7.5″ × 10″. The regular PDF and ZPL downloads keep their original sizes.
+
 ## Printing ZPL
 
 The ZPL file has to reach the printer unchanged, for example `lpr -l -P PRINTER_NAME label.zpl`.

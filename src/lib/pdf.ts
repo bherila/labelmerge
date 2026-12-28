@@ -1,7 +1,7 @@
-import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, clip, concatTransformationMatrix, endPath, rectangle, rgb } from 'pdf-lib'
 
 import { type Job, type Measure, pagesOf, placeLabel } from './layout'
-import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, type SheetSpec, labelsPerPage, sheetName } from './sheets'
+import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, type SheetSpec, fitsLetterProof, labelsPerPage, sheetName } from './sheets'
 
 const POINTS = 72
 const PAGE_WIDTH = PAGE_WIDTH_INCHES * POINTS
@@ -111,7 +111,31 @@ async function embedUnicodeFonts(pdf: PDFDocument, load: LoadUnicodeFont, useBol
   return { regular, bold }
 }
 
-export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Promise<LabelsPdf & { embeddedFonts: boolean }> {
+/** Draw in the original label coordinate system. Clip overflow just as a native page would. */
+function labelPage(pdf: PDFDocument, width: number, height: number, letterProof: boolean): PDFPage {
+  const w = width * POINTS
+  const h = height * POINTS
+  if (!letterProof) return pdf.addPage([w, h])
+  if (!fitsLetterProof(width, height)) throw new Error('Label too large for an actual-size US Letter proof.')
+
+  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
+  const left = (PAGE_WIDTH - w) / 2
+  const bottom = (PAGE_HEIGHT - h) / 2
+  page.setTrimBox(left, bottom, w, h)
+  for (const dx of [-1, 1]) {
+    for (const dy of [-1, 1]) {
+      const x = dx < 0 ? left : left + w
+      const y = dy < 0 ? bottom : bottom + h
+      page.drawLine({ start: { x: x + dx * 4, y }, end: { x: x + dx * 14, y }, thickness: 0.5 })
+      page.drawLine({ start: { x, y: y + dy * 4 }, end: { x, y: y + dy * 14 }, thickness: 0.5 })
+    }
+  }
+  page.pushOperators(concatTransformationMatrix(1, 0, 0, 1, left, bottom), rectangle(0, 0, w, h), clip(), endPath())
+
+  return page
+}
+
+export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, letterProof = false): Promise<LabelsPdf & { embeddedFonts: boolean }> {
   const pdf = await newDocument(`${sheetName(job.settings.sheet)} labels`)
   // Checked in a scratch document, so a PDF that switches fonts carries no unused Helvetica.
   const embeddedFonts = loadUnicodeFont !== undefined && !allSupported(job, standardSupport(await standardFonts(await PDFDocument.create())))
@@ -136,7 +160,7 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Pr
   const perPage = labelsPerPage(job.spec)
   const pageHeight = job.spec.pageHeight * POINTS
   pagesOf(cleanJob).forEach((page, pageIndex) => {
-    const pdfPage = pdf.addPage([job.spec.pageWidth * POINTS, pageHeight])
+    const pdfPage = labelPage(pdf, job.spec.pageWidth, job.spec.pageHeight, letterProof)
     page.forEach((lines, index) => {
       if (!lines || lines.length === 0) {
         return
@@ -165,11 +189,12 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont): Pr
 }
 
 /** A page per picture, the size of the label, holding the printer's own dots, so a PDF matches its ZPL. */
-export async function imagePdf(pngs: Uint8Array[], width: number, height: number): Promise<Uint8Array> {
+export async function imagePdf(pngs: Uint8Array[], width: number, height: number, letterProof = false): Promise<Uint8Array> {
   const pdf = await newDocument('Label')
   for (const png of pngs) {
+    const page = labelPage(pdf, width, height, letterProof)
     const image = await pdf.embedPng(png)
-    pdf.addPage([width * POINTS, height * POINTS]).drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
+    page.drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
   }
 
   return pdf.save()

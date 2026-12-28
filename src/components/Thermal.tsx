@@ -1,12 +1,13 @@
+import { Scissors } from 'lucide-react'
 import { useState } from 'react'
 
 import { MAX_LABEL_HEIGHT, MAX_LABEL_WIDTH, MIN_LABEL_INCHES, clamp, round } from '../lib/design'
 import { useDensity } from '../lib/printer'
 import type { Density } from '../lib/density'
-import { SHEETS, describeSheet } from '../lib/sheets'
+import { SHEETS, describeSheet, fitsLetterProof } from '../lib/sheets'
 import { DENSITIES } from '../lib/zpl'
 import { NumberField } from './NumberField'
-import { field } from './ui'
+import { button, field } from './ui'
 
 /** The resolution of this computer's printer. */
 export function DensityField({ className }: { className?: string }) {
@@ -78,5 +79,24 @@ export function ZplHelp({ filename }: { filename: string }) {
         <p>No ZPL printer? Open the PDF and print it at 100% on the matching paper size.</p>
       </div>
     </details>
+  )
+}
+
+export function LetterProof({ width, height, disabled, onClick }: {
+  width: number, height: number, disabled: boolean, onClick: () => void
+}) {
+  if (!fitsLetterProof(width, height)) {
+    return <p className="text-xs text-slate-600 dark:text-slate-400">US Letter proofs fit labels up to 7.5″ × 10″ including room for cut marks.</p>
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button type="button" className={button} disabled={disabled} onClick={onClick}>
+        <Scissors className="size-4" aria-hidden />Download Letter proof
+      </button>
+      <p className="text-xs text-slate-600 dark:text-slate-400">
+        One {width}″ × {height}″ label per US Letter page with cut marks. Print at 100% (Actual size).
+      </p>
+    </div>
   )
 }
