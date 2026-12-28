@@ -3,13 +3,14 @@ import { useRef, useState } from 'react'
 import { SHEETS, findTemplates, type SheetSpec, describeSheet, labelsPerPage } from '../lib/sheets'
 import { field } from './ui'
 
-export function SheetDiagram({ spec }: { spec: SheetSpec }) {
+/** The first `used` labels, left to right from the top, are gray. */
+export function SheetDiagram({ spec, used = 0, size = 'h-20 w-16' }: { spec: SheetSpec, used?: number, size?: string }) {
   return (
-    <svg aria-hidden viewBox={`0 0 ${spec.pageWidth} ${spec.pageHeight}`} className="h-20 w-16 shrink-0">
+    <svg aria-hidden viewBox={`0 0 ${spec.pageWidth} ${spec.pageHeight}`} className={`${size} shrink-0`}>
       <rect width={spec.pageWidth} height={spec.pageHeight} fill="white" stroke="#94a3b8" strokeWidth=".08" />
       {Array.from({ length: labelsPerPage(spec) }, (_, i) => (
         <rect key={i} x={spec.leftMargin + i % spec.columns * spec.hPitch} y={spec.topMargin + Math.floor(i / spec.columns) * spec.vPitch}
-          width={spec.labelWidth} height={spec.labelHeight} rx=".08" fill="#dbeafe" stroke="#2563eb" strokeWidth=".05" />
+          width={spec.labelWidth} height={spec.labelHeight} rx=".08" strokeWidth=".05" {...i < used ? { 'data-used': true, fill: '#64748b', stroke: '#334155' } : { fill: '#dbeafe', stroke: '#2563eb' }} />
       ))}
     </svg>
   )

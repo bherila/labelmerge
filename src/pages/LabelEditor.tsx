@@ -3,7 +3,8 @@ import { useDeferredValue, useEffect, useMemo, useReducer, useRef, useState } fr
 import { Link, useParams, useSearchParams } from 'react-router'
 
 import { ReturnSheets } from '../components/ReturnSheets'
-import { MAX_SHEETS, type ReturnSheet, parseSheet, returnSpec, sheetKey, validSheetCount } from '../lib/returnSheet'
+import { SheetDiagram } from '../components/SheetPicker'
+import { MAX_SHEETS, type ReturnSheet, parseSheet, returnSpec, sheetKey, validSheetCount, validSkip } from '../lib/returnSheet'
 import { labelsPerPage } from '../lib/sheets'
 import { ElementFields } from '../components/ElementFields'
 import { LabelCanvas, elementName } from '../components/LabelCanvas'
@@ -80,6 +81,14 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
   const [selectedId, setSelected] = useState<string | null>(() => sheet ? design.elements[0]?.id ?? null : null)
   const [sheets, setSheets] = useState('1')
   const count = Number(sheets)
+  // Belongs to one sheet in hand, so other stock (chosen or undone to) starts from a full sheet.
+  const [skipped, setSkipped] = useState({ stock: '', text: '0' })
+  const stock = sheet ? sheetKey(sheet) : ''
+  const spec = sheet && returnSpec(sheet)
+  const perSheet = spec ? labelsPerPage(spec) : 0
+  const skipText = skipped.stock === stock ? skipped.text : '0'
+  const skip = skipText === '' ? NaN : Number(skipText)
+  const skipOk = !spec || validSkip(skip, spec)
   const [copies, setCopies] = useState(1)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const focusText = useRef(false)
@@ -142,12 +151,12 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
   const makePdf = async (letterProof = false) => {
     const png = await zplPng(designZpl(design, density, measureInBrowser).zpl, density)
 
-    if (sheet) return (await renderPdf({ type: 'repeat', sheet, count, png, offset: calibration.offset })).bytes
+    if (sheet) return (await renderPdf({ type: 'repeat', sheet, count, skip, png, offset: calibration.offset })).bytes
     return (await renderPdf({ type: 'image', letterProof, offset: calibration.offset, pngs: [png], width: design.width, height: design.height })).bytes
   }
 
   const empty = design.elements.length === 0
-  const disabled = busy || empty || Boolean(sheet && (!validSheetCount(count) || design.elements.every((e) => e.type !== 'box' && !e.text.trim()) || problems.length > 0))
+  const disabled = busy || empty || Boolean(sheet && (!validSheetCount(count) || !skipOk || design.elements.every((e) => e.type !== 'box' && !e.text.trim()) || problems.length > 0))
 
   return (
     <main className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -244,14 +253,24 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
 
         <section aria-label="Print" className="flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
-            {sheet ? (
+            {spec ? (
               <div className="flex w-full flex-wrap items-end gap-3 text-sm">
                 <label className="w-32">Sheets
                   <input type="number" min={1} max={MAX_SHEETS} step={1} value={sheets} onChange={(event) => setSheets(event.target.value)} className={field} />
                 </label>
-                <p aria-live="polite" className="pb-2">{validSheetCount(count)
-                  ? `${count} × ${labelsPerPage(returnSpec(sheet))} = ${count * labelsPerPage(returnSpec(sheet))} labels`
-                  : `Enter a whole number from 1 to ${MAX_SHEETS}.`}</p>
+                {perSheet > 1 && <>
+                  <label className="w-52">Skip labels on the first sheet
+                    <input type="number" min={0} max={perSheet - 1} step={1} value={skipText} aria-describedby="skip-hint" onChange={(event) => setSkipped({ stock, text: event.target.value })} className={field} />
+                  </label>
+                  <div className="flex w-full items-center gap-3">
+                    <SheetDiagram spec={spec} used={skipOk ? skip : 0} size="h-44 w-34" />
+                    <p id="skip-hint" className="text-xs text-slate-600 dark:text-slate-400">For a sheet that is partly used. Count the used labels left to right, from the top. They are gray in this diagram of the first sheet.</p>
+                  </div>
+                </>}
+                <p aria-live="polite" className="w-full">{!validSheetCount(count)
+                  ? `Sheets: enter a whole number from 1 to ${MAX_SHEETS}.`
+                  : !skipOk ? `Skip labels: enter a whole number from 0 to ${perSheet - 1}.`
+                    : `${count} × ${perSheet}${skip ? ` − ${skip} used` : ''} = ${count * perSheet - skip} labels`}</p>
               </div>
             ) : <>
               <label className="w-24 text-sm">

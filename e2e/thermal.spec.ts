@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 
 import { type Page, expect, test } from '@playwright/test'
-import { PDFDocument } from 'pdf-lib'
+import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 
 const guest = { user: null, signInAvailable: true }
 const member = { user: { name: 'Example Person', email: 'person@example.test', subject: 'example' }, signInAvailable: true }
@@ -374,4 +374,62 @@ test('return address designer repeats one address on Avery and custom sheets', a
   const custom = await PDFDocument.load((await download(page, 'Download PDF')).bytes)
   expect(custom.getPageCount()).toBe(2)
   expect(custom.getPage(1).getSize()).toEqual({ width: 612, height: 432 })
+})
+
+test('a partly used return address sheet prints only on the labels that are left', async ({ page }) => {
+  await open(page, guest)
+  await page.getByRole('link', { name: 'Single labels' }).click()
+  await page.getByRole('button', { name: 'Return address label' }).click()
+  await page.getByRole('textbox', { name: 'Return address', exact: true }).fill('Example\n12 Market St\nExample City')
+  const skip = page.getByRole('spinbutton', { name: 'Skip labels on the first sheet' })
+  const used = page.locator('rect[data-used]')
+  const pdf = page.getByRole('button', { name: 'Download PDF' })
+  const stock = page.getByRole('combobox', { name: /^Labels/ })
+  const perPage = async () => (await PDFDocument.load((await download(page, 'Download PDF')).bytes)).getPages().map((sheet) =>
+    new TextDecoder().decode(decodePDFRawStream((sheet.node.Contents() as PDFArray).lookup(0, PDFRawStream)).decode()).match(/ Do/g)!.length)
+
+  await expect(skip).toHaveValue('0')
+  await expect(used).toHaveCount(0)
+  await page.getByRole('spinbutton', { name: 'Sheets' }).fill('2')
+  await skip.fill('5')
+  await expect(page.getByText('2 × 80 − 5 used = 155 labels')).toBeVisible()
+  await expect(used).toHaveCount(5)
+  // The fifth used label starts the second row of four, under the first.
+  expect(await used.nth(4).getAttribute('x')).toBe(await used.nth(0).getAttribute('x'))
+  expect(await perPage()).toEqual([75, 80])
+
+  for (const invalid of ['80', '-1', '1.5', '']) {
+    await skip.fill(invalid)
+    await expect(page.getByText('Skip labels: enter a whole number from 0 to 79.')).toBeVisible()
+    await expect(pdf).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Open PDF' })).toBeDisabled()
+    await expect(used).toHaveCount(0)
+  }
+  await skip.fill('79')
+  await expect(page.getByText('2 × 80 − 79 used = 81 labels')).toBeVisible()
+  await expect(pdf).toBeEnabled()
+
+  // It counts labels on the sheet in hand, so other stock starts full; undoing brings the sheet back.
+  await stock.selectOption('5195')
+  await expect(skip).toHaveValue('0')
+  await expect(page.getByText('2 × 60 = 120 labels')).toBeVisible()
+  expect(await perPage()).toEqual([60, 60])
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(stock).toHaveValue('5167')
+  await expect(page.getByText('2 × 80 − 79 used = 81 labels')).toBeVisible()
+  await stock.selectOption('5165')
+  await expect(skip).toHaveCount(0)
+  await expect(page.getByText('2 × 1 = 2 labels')).toBeVisible()
+  await expect(pdf).toBeEnabled()
+
+  await stock.selectOption('5167')
+  await page.getByRole('button', { name: 'Custom paper' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Paper height').fill('6')
+  await dialog.getByLabel('Rows').fill('10')
+  await dialog.getByRole('button', { name: 'Use this paper' }).click()
+  await expect(skip).toHaveValue('0')
+  await skip.fill('39')
+  await expect(page.getByText('2 × 40 − 39 used = 41 labels')).toBeVisible()
+  expect(await perPage()).toEqual([1, 40])
 })

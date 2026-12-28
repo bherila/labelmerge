@@ -1,4 +1,4 @@
-import { type ReturnSheet, returnSpec, validSheetCount } from './returnSheet'
+import { type ReturnSheet, returnSpec, validSheetCount, validSkip } from './returnSheet'
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, clip, concatTransformationMatrix, endPath, rectangle, rgb } from 'pdf-lib'
 
 import type { Offset } from './calibration'
@@ -213,10 +213,11 @@ export async function imagePdf(pngs: Uint8Array[], width: number, height: number
   return pdf.save()
 }
 
-/** Embed the design once and place it at the exact stock dimensions on every sheet. */
-export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: number, offset?: Offset): Promise<Uint8Array> {
+/** Embed the design once and place it at the exact stock dimensions on every sheet, after the first sheet's `skip` used labels. */
+export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: number, offset?: Offset, skip = 0): Promise<Uint8Array> {
   if (!validSheetCount(count)) throw new Error('Invalid sheet count.')
   const spec = returnSpec(sheet)
+  if (!validSkip(skip, spec)) throw new Error('Invalid number of labels to skip.')
   const pdf = await newDocument('Return address labels')
   const image = await pdf.embedPng(png)
   for (let i = 0; i < count; i++) {
@@ -224,6 +225,7 @@ export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: numb
     applyOffset(page, offset)
     for (let row = 0; row < spec.rows; row++) {
       for (let col = 0; col < spec.columns; col++) {
+        if (i === 0 && row * spec.columns + col < skip) continue
         page.drawImage(image, {
           x: (spec.leftMargin + col * spec.hPitch) * POINTS,
           y: (spec.pageHeight - spec.topMargin - row * spec.vPitch - spec.labelHeight) * POINTS,

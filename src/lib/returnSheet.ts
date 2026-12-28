@@ -1,4 +1,4 @@
-import { type SheetSpec, isSheetNumber, sheetFor } from './sheets'
+import { type SheetSpec, isSheetNumber, labelsPerPage, sheetFor } from './sheets'
 
 export type CustomPaper = Pick<SheetSpec, 'pageWidth' | 'pageHeight' | 'labelWidth' | 'labelHeight' | 'columns' | 'rows' | 'leftMargin' | 'topMargin'> & { gapX: number, gapY: number }
 export type ReturnSheet = string | CustomPaper
@@ -6,6 +6,11 @@ export const MAX_SHEETS = 100
 
 export function validSheetCount(count: number): boolean {
   return Number.isInteger(count) && count >= 1 && count <= MAX_SHEETS
+}
+
+/** Labels already used on the first sheet. At least one must be left to print. */
+export function validSkip(skip: number, spec: SheetSpec): boolean {
+  return Number.isInteger(skip) && skip >= 0 && skip < labelsPerPage(spec)
 }
 
 export function customPaper(spec: SheetSpec): CustomPaper {
