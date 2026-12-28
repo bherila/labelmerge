@@ -128,3 +128,24 @@ it('ships the current licence notices of the ZPL renderer', async () => {
     expect(notices).toContain((await readFile(`node_modules/zplr/${file}`, 'utf8')).trim())
   }
 })
+
+describe('print calibration', () => {
+  const shift = { x: 1, y: -0.5 }
+
+  it('moves every address field in dots without altering copies, size or escaped data', () => {
+    const job = buildJob('Line^FO99,33\n\nTwo', { ...thermal, copies: 3, boldFirstLine: true })
+    const normal = jobZpl(job, 12, measure).zpl
+    const adjusted = jobZpl(job, 12, measure, shift).zpl
+    const origins = [...normal.matchAll(/\^FO(\d+),(\d+)/g)]
+    expect(origins.length).toBeGreaterThanOrEqual(4)
+    expect(adjusted).toBe(normal.replace(/\^FO(\d+),(\d+)/g, (_, x, y) => `^FO${Number(x) + 12},${Number(y) - 6}`))
+    expect(adjusted).toContain('_5EFO99,33')
+  })
+
+  it('moves landscape artwork in feed coordinates and refuses a negative origin', () => {
+    const label = design([{ type: 'box', x: 1, y: 1, w: 1, h: 1, filled: true }], { landscape: true })
+    expect(designZpl(label, 8, measure, 2, shift).zpl).toContain('^FO414,199^GB203,203,203^FS')
+    const edge = design([{ type: 'box', x: 0, y: 0, h: 1, filled: true }])
+    expect(() => designZpl(edge, 8, measure, 1, shift)).toThrow(/calibration/i)
+  })
+})

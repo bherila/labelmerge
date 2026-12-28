@@ -1,11 +1,13 @@
+import type { Offset } from './calibration'
 import type { Job } from './layout'
 import type { LabelsPdf } from './pdf'
 
-export type PdfRequest =
+export type PdfRequest = { offset?: Offset } & (
   | { type: 'labels', job: Job, letterProof?: boolean }
   | { type: 'calibration', sheet: string }
   /** Labels already drawn, one PNG each; width and height are the label's, in inches. */
   | { type: 'image', pngs: Uint8Array[], width: number, height: number, letterProof?: boolean }
+)
 export type PdfResponse = LabelsPdf | { error: string }
 
 /** Each request owns its worker, so concurrent jobs cannot mix replies or retain addresses. */

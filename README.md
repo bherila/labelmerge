@@ -75,6 +75,30 @@ The encryption key must be independent of sign-in secrets. Disconnect and revoke
 before rotating the encryption key or changing the owner. Reconnect afterwards. Loss of the
 encryption key requires replacing the connection.
 
+## Correct printer alignment
+
+1. Choose the label stock and, for thermal labels, the printer resolution. Expand
+   **Printer alignment** beside the print controls. Start with **No correction**.
+2. Print at 100% with scaling disabled. For Avery stock, print **Calibration sheet**
+   on plain paper and hold it over the stock. For thermal stock, print **Test PDF**
+   or **Test ZPL** using the same route you plan to use for the labels. The cross
+   should sit at the center of the label.
+3. Enter a printer name and the correction in millimeters. For a print 1 mm too far
+   right and 0.5 mm too high, enter X = −1 and Y = 0.5. Choose **Save and apply**.
+   Print the target again and check the edges before printing a batch.
+
+Corrections move the whole page without scaling. If alignment drifts across a sheet,
+check the sheet layout and print scaling first. Values range from −5 to 5 mm in 0.1 mm
+steps. Generated ZPL rounds to the nearest printer dot in feed coordinates, including
+sideways designs. It refuses a move that puts a field origin outside the label. Content
+near an edge may still clip.
+
+Profiles and the active selection stay in this browser across sign-outs, separately
+for each Avery product or thermal size and resolution. Select **No correction** to
+disable a profile. **New profile** starts another printer for the same stock.
+Corrections apply to sheet and native-size PDFs and generated ZPL. Previews, Letter
+proofs, uploaded ZPL source, saved designs and shared links keep their original layout.
+
 ## Proof a thermal label on plain paper
 
 Choose **Download Letter proof** in a thermal address list, the designer or the ZPL viewer.
