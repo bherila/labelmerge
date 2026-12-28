@@ -3,6 +3,7 @@ import type { Env } from './env'
 import { BadRequest, error, json, readJson } from './http'
 
 const encoder = new TextEncoder()
+const keyPattern = /^shippo_(live|test)_[A-Za-z0-9_-]{16,200}$/
 const idPattern = /^[a-f0-9]{32}$/
 type Connection = { iv: string, ciphertext: string, mode: 'test' | 'live' }
 type Transaction = { object_id?: unknown, status?: unknown, object_created?: unknown, tracking_number?: unknown, label_url?: unknown, label_file_type?: unknown }
@@ -123,6 +124,25 @@ async function download(token: string, id: string) {
   } })
 }
 
+/** Local CLI only. Never persist credentials or return provider data beyond counts and file type. */
+export async function probeShippo(token: string) {
+  if (keyPattern.exec(token)?.[1] !== 'test') return { status: 'test_key_required' }
+  try {
+    const { labels } = await list(token, 1)
+    const supported = labels.filter(({ format }) => format !== null)
+    const counts = { successful: labels.length, supported: supported.length }
+    const first = supported[0]
+    if (!first) return { status: 'listed_only', ...counts }
+    const file = await download(token, first.id)
+    await file.body?.cancel()
+    if (!file.ok || file.headers.get('X-Label-Format') !== first.format) return { status: 'download_failed' }
+    return { status: 'verified', ...counts, format: first.format }
+  } catch (cause) {
+    if (cause instanceof BadRequest && cause.code === 'key_refused') return { status: 'key_refused' }
+    return { status: 'request_failed' }
+  }
+}
+
 export async function shippo(request: Request, env: Env, subject: string) {
   if (!canConnectShippo(env, subject)) return error(404, 'not_found', 'Not found.')
   const { pathname, searchParams } = new URL(request.url)
@@ -137,7 +157,7 @@ export async function shippo(request: Request, env: Env, subject: string) {
     if (settings && method === 'PUT') {
       const body = await readJson(request) as { token?: unknown } | null
       const token = typeof body?.token === 'string' ? body.token.trim() : ''
-      const mode = /^shippo_(live|test)_[A-Za-z0-9_-]{16,200}$/.exec(token)?.[1]
+      const mode = keyPattern.exec(token)?.[1]
       if (!mode) return error(422, 'invalid_key', 'Enter a Shippo live or test API key.')
       const first = await list(token, 1)
       await save(env, subject, token, mode)
