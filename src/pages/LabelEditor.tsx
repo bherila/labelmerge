@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { ElementFields } from '../components/ElementFields'
 import { LabelCanvas, elementName } from '../components/LabelCanvas'
+import { CalibrationPanel, useCalibration } from '../components/Calibration'
 import { NumberField } from '../components/NumberField'
 import { ListsPageSkeleton } from '../components/Skeleton'
 import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
@@ -66,6 +67,7 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
   const [initial] = useState<Design>(() => savedDesign ?? blankDesign())
   const [history, dispatch] = useReducer(historyReducer as (state: History<Design>, event: HistoryEvent<Design>) => History<Design>, restored?.design ?? initial, newHistory)
   const design = history.present
+  const calibration = useCalibration({ width: design.width, height: design.height, density })
   const saving = useLabelSaving({ label, design, initial, startName: label?.name ?? restored?.name ?? '' })
   const { name, busy, run } = saving
   const [selectedId, setSelected] = useState<string | null>(null)
@@ -125,7 +127,7 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
   const makePdf = async (letterProof = false) => {
     const png = await zplPng(designZpl(design, density, measureInBrowser).zpl, density)
 
-    return (await renderPdf({ type: 'image', letterProof, pngs: [png], width: design.width, height: design.height })).bytes
+    return (await renderPdf({ type: 'image', letterProof, offset: calibration.offset, pngs: [png], width: design.width, height: design.height })).bytes
   }
 
   const empty = design.elements.length === 0
@@ -215,7 +217,9 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
               Copies
               <NumberField inputMode="numeric" min={1} max={999} value={copies} onChange={(value) => setCopies(clamp(Math.trunc(value), 1, 999))} />
             </label>
-            <button type="button" className={primaryButton} disabled={empty} onClick={() => downloadZpl(designZpl(design, density, measureInBrowser, copies).zpl, `${filename}.zpl`)}>
+            <button type="button" className={primaryButton} disabled={empty || busy} onClick={() => void run(async () => {
+              downloadZpl(designZpl(design, density, measureInBrowser, copies, calibration.offset).zpl, `${filename}.zpl`)
+            }, 'Could not make the ZPL.')}>
               <Download className="size-4" aria-hidden />Download ZPL
             </button>
             <button type="button" className={button} disabled={empty || busy} onClick={() => void run(() => openPdf(makePdf, `${filename}.pdf`), 'Could not make the PDF.')}>
@@ -227,6 +231,7 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
           </div>
           <LetterProof width={design.width} height={design.height} disabled={empty || busy}
             onClick={() => void run(() => downloadPdf(() => makePdf(true), `${filename}-letter-proof.pdf`), 'Could not make the PDF.')} />
+          <CalibrationPanel calibration={calibration} />
           <ZplHelp filename={`${filename}.zpl`} />
         </section>
       </div>

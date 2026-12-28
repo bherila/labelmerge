@@ -1,5 +1,6 @@
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, clip, concatTransformationMatrix, endPath, rectangle, rgb } from 'pdf-lib'
 
+import type { Offset } from './calibration'
 import { type Job, type Measure, pagesOf, placeLabel } from './layout'
 import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, type SheetSpec, fitsLetterProof, labelsPerPage, sheetName } from './sheets'
 
@@ -111,11 +112,22 @@ async function embedUnicodeFonts(pdf: PDFDocument, load: LoadUnicodeFont, useBol
   return { regular, bold }
 }
 
+function applyOffset(page: PDFPage, offset?: Offset): void {
+  if (offset) {
+    const points = POINTS / 25.4
+    page.pushOperators(concatTransformationMatrix(1, 0, 0, 1, offset.x * points, -offset.y * points))
+  }
+}
+
 /** Draw in the original label coordinate system. Clip overflow just as a native page would. */
-function labelPage(pdf: PDFDocument, width: number, height: number, letterProof: boolean): PDFPage {
+function labelPage(pdf: PDFDocument, width: number, height: number, letterProof: boolean, offset?: Offset): PDFPage {
   const w = width * POINTS
   const h = height * POINTS
-  if (!letterProof) return pdf.addPage([w, h])
+  if (!letterProof) {
+    const page = pdf.addPage([w, h])
+    applyOffset(page, offset)
+    return page
+  }
   if (!fitsLetterProof(width, height)) throw new Error('Label too large for an actual-size US Letter proof.')
 
   const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
@@ -135,7 +147,7 @@ function labelPage(pdf: PDFDocument, width: number, height: number, letterProof:
   return page
 }
 
-export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, letterProof = false): Promise<LabelsPdf & { embeddedFonts: boolean }> {
+export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, letterProof = false, offset?: Offset): Promise<LabelsPdf & { embeddedFonts: boolean }> {
   const pdf = await newDocument(`${sheetName(job.settings.sheet)} labels`)
   // Checked in a scratch document, so a PDF that switches fonts carries no unused Helvetica.
   const embeddedFonts = loadUnicodeFont !== undefined && !allSupported(job, standardSupport(await standardFonts(await PDFDocument.create())))
@@ -160,7 +172,7 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, let
   const perPage = labelsPerPage(job.spec)
   const pageHeight = job.spec.pageHeight * POINTS
   pagesOf(cleanJob).forEach((page, pageIndex) => {
-    const pdfPage = labelPage(pdf, job.spec.pageWidth, job.spec.pageHeight, letterProof)
+    const pdfPage = labelPage(pdf, job.spec.pageWidth, job.spec.pageHeight, letterProof, offset)
     page.forEach((lines, index) => {
       if (!lines || lines.length === 0) {
         return
@@ -189,10 +201,10 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, let
 }
 
 /** A page per picture, the size of the label, holding the printer's own dots, so a PDF matches its ZPL. */
-export async function imagePdf(pngs: Uint8Array[], width: number, height: number, letterProof = false): Promise<Uint8Array> {
+export async function imagePdf(pngs: Uint8Array[], width: number, height: number, letterProof = false, offset?: Offset): Promise<Uint8Array> {
   const pdf = await newDocument('Label')
   for (const png of pngs) {
-    const page = labelPage(pdf, width, height, letterProof)
+    const page = labelPage(pdf, width, height, letterProof, offset)
     const image = await pdf.embedPng(png)
     page.drawImage(image, { x: 0, y: 0, width: width * POINTS, height: height * POINTS })
   }
@@ -214,10 +226,11 @@ function line(page: PDFPage, x1: number, y1: number, x2: number, y2: number, thi
  * corner. Print it on plain paper and hold it against a label sheet to check the printer's
  * alignment before printing labels.
  */
-export async function calibrationPdf(sheetNumber: string, spec: SheetSpec): Promise<Uint8Array> {
+export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offset?: Offset): Promise<Uint8Array> {
   const pdf = await newDocument(`Avery ${sheetNumber} calibration`)
   const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
 
+  applyOffset(page, offset)
   for (let x = 0; x <= PAGE_WIDTH_INCHES; x += 0.25) {
     line(page, x, 0, x, PAGE_HEIGHT_INCHES, 0.001, 0.9)
   }

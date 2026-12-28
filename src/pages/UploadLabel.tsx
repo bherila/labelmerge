@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, FileText, Upload } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { CalibrationPanel, useCalibration } from '../components/Calibration'
 import { NumberField } from '../components/NumberField'
 import { PX, useWidth } from '../components/Preview'
 import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
@@ -133,6 +134,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
   const [copies, setCopies] = useState(1)
   const [progress, setProgress] = useState<string | null>(null)
   const { zpl, bytes, density, width, height, leaveOut } = design
+  const calibration = useCalibration({ width, height, density })
   useEffect(() => {
     import('../lib/zplFile').then(setModule).catch(() => setFailed(true))
   }, [])
@@ -174,7 +176,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
         pngs.push(await canvasPng(canvas))
       }
 
-      return (await renderPdf({ type: 'image', letterProof, pngs, width, height })).bytes
+      return (await renderPdf({ type: 'image', letterProof, offset: calibration.offset, pngs, width, height })).bytes
     } finally {
       setProgress(null)
     }
@@ -266,6 +268,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
           </p>
           <LetterProof width={width} height={height} disabled={!pages || busy}
             onClick={() => void run(() => downloadPdf(() => makePdf(true), `${filename}-letter-proof.pdf`), 'Could not make the PDF.')} />
+          <CalibrationPanel calibration={calibration} uploaded />
           <ZplHelp filename={`${filename}.zpl`} />
         </section>
       </div>

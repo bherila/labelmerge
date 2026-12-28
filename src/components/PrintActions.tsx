@@ -7,6 +7,7 @@ import { useDensity } from '../lib/printer'
 import { renderPdf } from '../lib/renderPdf'
 import { sheetName, sheetSlug } from '../lib/sheets'
 import { jobZpl } from '../lib/zpl'
+import { CalibrationPanel, useCalibration } from './Calibration'
 import { LetterProof, ZplHelp } from './Thermal'
 import { button, primaryButton } from './ui'
 
@@ -23,10 +24,11 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   const sheet = job.settings.sheet
   const { thermal } = job.spec
   const [density] = useDensity()
+  const calibration = useCalibration(thermal ? { width: job.spec.labelWidth, height: job.spec.labelHeight, density } : { sheet })
   const base = `${fileBase(name)}-${sheetSlug(sheet)}`
 
   async function makePdf(letterProof = false): Promise<Uint8Array> {
-    const result = await renderPdf({ type: 'labels', job, letterProof })
+    const result = await renderPdf({ type: 'labels', job, letterProof, offset: calibration.offset })
     const count = result.replacedLabels.length
     setWarning(count === 0 ? null
       : `Some characters can't be printed with the label font and were replaced with "?" (${labelNumbers(result.replacedLabels)}). Latin, Greek, Cyrillic and Vietnamese print; scripts such as Chinese, Japanese, Korean or Arabic do not yet.`)
@@ -35,8 +37,16 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   }
 
   function makeZpl() {
+    try {
+      prepareZpl()
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Could not make the ZPL.')
+    }
+  }
+
+  function prepareZpl() {
     setProblem(null)
-    const { zpl, cut, unsupported } = jobZpl(job, density, measureInBrowser)
+    const { zpl, cut, unsupported } = jobZpl(job, density, measureInBrowser, calibration.offset)
     const warnings = [
       cut.length > 0 && `Some text does not fit and will be cut off (${labelNumbers(cut)}). Choose a larger label or shorten the lines.`,
       unsupported.length > 0 && `Some characters may be missing from the printer’s built-in font (${labelNumbers(unsupported)}). Check the first print, or use the PDF.`,
@@ -46,7 +56,7 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   }
 
   async function makeCalibration(): Promise<Uint8Array> {
-    return (await renderPdf({ type: 'calibration', sheet })).bytes
+    return (await renderPdf({ type: 'calibration', sheet, offset: calibration.offset })).bytes
   }
 
   async function run(action: () => Promise<void>) {
@@ -105,6 +115,7 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
         <LetterProof width={job.spec.labelWidth} height={job.spec.labelHeight} disabled={!canPrint}
           onClick={() => void run(() => downloadPdf(() => makePdf(true), `${base}-letter-proof.pdf`))} />
       )}
+      <CalibrationPanel calibration={calibration} />
       {busy && <p role="status" className="text-sm">Preparing PDF…</p>}
       {(problem || warning) && (
         <p role="alert" className={`text-sm ${problem ? 'text-red-700 dark:text-red-400' : 'text-amber-800 dark:text-amber-300'}`}>{problem ?? warning}</p>

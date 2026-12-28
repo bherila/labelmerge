@@ -1,3 +1,4 @@
+import type { Offset } from './calibration'
 import type { Density } from './density'
 import { type Design, type DesignElement, type TextElement, designSize } from './design'
 import { type Job, type Measure, placeLabel } from './layout'
@@ -60,6 +61,38 @@ function format(width: number, height: number, density: Density, fields: string[
   ].join('\n')
 }
 
+/** Move only the origins we generate. Never parse or rewrite user-supplied ZPL. */
+function origins(width: number, height: number, density: Density, offset?: Offset) {
+  const delta = (mm: number) => Math.sign(mm) * Math.round(Math.abs(mm) * density)
+  const dx = delta(offset?.x ?? 0)
+  const dy = delta(offset?.y ?? 0)
+  const w = labelDots(width, density)
+  const h = labelDots(height, density)
+  return (x: number, y: number) => {
+    const left = x + dx
+    const top = y + dy
+    if ((dx || dy) && (left < 0 || left >= w || top < 0 || top >= h)) {
+      throw new Error('Printer calibration moves a field outside the label. Reduce the correction or select No correction.')
+    }
+    return `^FO${left},${top}`
+  }
+}
+
+/** A single label with a centred cross. No persistent printer settings. */
+export function calibrationZpl(width: number, height: number, density: Density, offset?: Offset): string {
+  const origin = origins(width, height, density, offset)
+  const w = labelDots(width, density)
+  const h = labelDots(height, density)
+  const inset = Math.round(5.5 * density)
+  const stroke = density / 4
+  const lines = [
+    `${origin(inset, Math.floor((h - stroke) / 2))}^GB${w - 2 * inset},${stroke},${stroke}^FS`,
+    `${origin(Math.floor((w - stroke) / 2), inset)}^GB${stroke},${h - 2 * inset},${stroke}^FS`,
+  ]
+
+  return format(width, height, density, lines, 1)
+}
+
 // --- Address lists
 
 interface ListLabel {
@@ -69,7 +102,8 @@ interface ListLabel {
   unsupported: boolean
 }
 
-export function addressZpl(lines: Label, job: Job, density: Density, measure: Measure, quantity = 1): ListLabel {
+export function addressZpl(lines: Label, job: Job, density: Density, measure: Measure, quantity = 1, offset?: Offset): ListLabel {
+  const origin = origins(job.spec.pageWidth, job.spec.pageHeight, density, offset)
   const fontMeasure = printerMeasure(measure)
   const placed = placeLabel(lines, 0, job, fontMeasure)
   const fields: string[] = []
@@ -82,7 +116,7 @@ export function addressZpl(lines: Label, job: Job, density: Density, measure: Me
     const size = dots(line.size / 72, density)
     const x = dots(line.left, density)
     const y = dots(line.top + (placed.lineHeight - line.size / 72) / 2, density)
-    const field = (left: number) => `^FO${left},${y}^A0N,${size},${size}${fieldData(line.text)}`
+    const field = (left: number) => `${origin(left, y)}^A0N,${size},${size}${fieldData(line.text)}`
     fields.push(field(x))
     if (line.bold) {
       // Font 0 has one weight. Printing it again a hair to the right makes the line heavier.
@@ -98,14 +132,14 @@ export function addressZpl(lines: Label, job: Job, density: Density, measure: Me
 }
 
 /** Every label of a job in one file. Copies of the first label are a print quantity. */
-export function jobZpl(job: Job, density: Density, measure: Measure): { zpl: string, cut: number[], unsupported: number[] } {
+export function jobZpl(job: Job, density: Density, measure: Measure, offset?: Offset): { zpl: string, cut: number[], unsupported: number[] } {
   const labels = job.slots.filter((slot) => slot !== null)
   const { copies } = job.settings
   const cut: number[] = []
   const unsupported: number[] = []
   let zpl = ''
   for (let index = 0; index < labels.length; index += index === 0 ? copies : 1) {
-    const label = addressZpl(labels[index]!, job, density, measure, index === 0 ? copies : 1)
+    const label = addressZpl(labels[index]!, job, density, measure, index === 0 ? copies : 1, offset)
     zpl += label.zpl
     if (label.cut) cut.push(index + 1)
     if (label.unsupported) unsupported.push(index + 1)
@@ -185,7 +219,8 @@ export function code128Modules(text: string): number {
  * Lay a design out on the printer's dots. A landscape design is turned a quarter turn clockwise,
  * so `place` maps a rectangle on the label as read to the label as fed.
  */
-export function designZpl(design: Design, density: Density, measure: Measure, quantity = 1): DesignZpl {
+export function designZpl(design: Design, density: Density, measure: Measure, quantity = 1, offset?: Offset): DesignZpl {
+  const origin = origins(design.width, design.height, density, offset)
   const fontMeasure = printerMeasure(measure)
   const page = designSize(design)
   const feedWidth = labelDots(design.width, density)
@@ -197,8 +232,8 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
 
   /** `^FO` for a rectangle given in dots on the label as read. */
   const place = (x: number, y: number, h: number) => design.landscape
-    ? `^FO${Math.max(0, feedWidth - y - h)},${x}`
-    : `^FO${x},${y}`
+    ? origin(Math.max(0, feedWidth - y - h), x)
+    : origin(x, y)
 
   const textLine = (text: string, x: number, y: number, w: number, size: number, align: TextElement['align']) => {
     // Inside a field block a backslash is an escape of its own, so it is doubled there.

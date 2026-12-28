@@ -6,9 +6,11 @@ import { loadNotoSans } from './unicodeFonts'
 self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
   try {
     const result: PdfResponse = data.type === 'labels'
-      ? await labelsPdf(data.job, loadNotoSans, data.letterProof)
+      ? await labelsPdf(data.job, loadNotoSans, data.letterProof, data.offset)
       : {
-          bytes: data.type === 'image' ? await imagePdf(data.pngs, data.width, data.height, data.letterProof) : await calibrationPdf(data.sheet, sheetFor(data.sheet)),
+          bytes: data.type === 'image'
+            ? await imagePdf(data.pngs, data.width, data.height, data.letterProof, data.offset)
+            : await calibrationPdf(data.sheet, sheetFor(data.sheet), data.offset),
           replacedLabels: [],
         }
     self.postMessage(result, { transfer: [result.bytes.buffer] })
