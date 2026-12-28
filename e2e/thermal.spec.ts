@@ -409,14 +409,18 @@ test('a partly used return address sheet prints only on the labels that are left
   await expect(page.getByText('2 × 80 − 79 used = 81 labels')).toBeVisible()
   await expect(pdf).toBeEnabled()
 
-  // It counts labels on the sheet in hand, so other stock starts full; undoing brings the sheet back.
+  // It counts labels on the sheet in hand, so any choice of stock starts full, even the same stock again.
   await stock.selectOption('5195')
   await expect(skip).toHaveValue('0')
   await expect(page.getByText('2 × 60 = 120 labels')).toBeVisible()
   expect(await perPage()).toEqual([60, 60])
+  await stock.selectOption('5167')
+  await expect(skip).toHaveValue('0')
+  await expect(page.getByText('2 × 80 = 160 labels')).toBeVisible()
+  await skip.fill('79')
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect(stock).toHaveValue('5167')
-  await expect(page.getByText('2 × 80 − 79 used = 81 labels')).toBeVisible()
+  await expect(stock).toHaveValue('5195')
+  await expect(skip).toHaveValue('0')
   await stock.selectOption('5165')
   await expect(skip).toHaveCount(0)
   await expect(page.getByText('2 × 1 = 2 labels')).toBeVisible()

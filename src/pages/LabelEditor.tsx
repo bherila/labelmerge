@@ -81,7 +81,7 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
   const [selectedId, setSelected] = useState<string | null>(() => sheet ? design.elements[0]?.id ?? null : null)
   const [sheets, setSheets] = useState('1')
   const count = Number(sheets)
-  // Belongs to one sheet in hand, so other stock (chosen or undone to) starts from a full sheet.
+  // Belongs to one sheet in hand. Choosing stock clears it, and undoing to other stock ignores it.
   const [skipped, setSkipped] = useState({ stock: '', text: '0' })
   const stock = sheet ? sheetKey(sheet) : ''
   const spec = sheet && returnSpec(sheet)
@@ -106,6 +106,7 @@ function Editor({ label, drawn: savedDesign, restored = null }: { label?: SavedL
     const next = onSheet(design, stock)
     change(() => next)
     setSelected(next.elements[0]?.id ?? null)
+    setSkipped({ stock: '', text: '0' })
   }
   const settle = () => dispatch({ type: 'settle' })
   const setDesign = (patch: Partial<Design>, group?: string) => change((present) => ({ ...present, ...patch }), group)
