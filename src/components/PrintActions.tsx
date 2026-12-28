@@ -7,7 +7,7 @@ import { useDensity } from '../lib/printer'
 import { renderPdf } from '../lib/renderPdf'
 import { sheetName, sheetSlug } from '../lib/sheets'
 import { jobZpl } from '../lib/zpl'
-import { ZplHelp } from './Thermal'
+import { LetterProof, ZplHelp } from './Thermal'
 import { button, primaryButton } from './ui'
 
 /**
@@ -25,8 +25,8 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
   const [density] = useDensity()
   const base = `${fileBase(name)}-${sheetSlug(sheet)}`
 
-  async function makePdf(): Promise<Uint8Array> {
-    const result = await renderPdf({ type: 'labels', job })
+  async function makePdf(letterProof = false): Promise<Uint8Array> {
+    const result = await renderPdf({ type: 'labels', job, letterProof })
     const count = result.replacedLabels.length
     setWarning(count === 0 ? null
       : `Some characters can't be printed with the label font and were replaced with "?" (${labelNumbers(result.replacedLabels)}). Latin, Greek, Cyrillic and Vietnamese print; scripts such as Chinese, Japanese, Korean or Arabic do not yet.`)
@@ -101,6 +101,10 @@ export function PrintActions({ job, name = 'labels', ready = false }: { job: Job
           </button>
         )}
       </div>
+      {thermal && (
+        <LetterProof width={job.spec.labelWidth} height={job.spec.labelHeight} disabled={!canPrint}
+          onClick={() => void run(() => downloadPdf(() => makePdf(true), `${base}-letter-proof.pdf`))} />
+      )}
       {busy && <p role="status" className="text-sm">Preparing PDF…</p>}
       {(problem || warning) && (
         <p role="alert" className={`text-sm ${problem ? 'text-red-700 dark:text-red-400' : 'text-amber-800 dark:text-amber-300'}`}>{problem ?? warning}</p>

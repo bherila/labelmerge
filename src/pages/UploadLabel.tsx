@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { NumberField } from '../components/NumberField'
 import { PX, useWidth } from '../components/Preview'
 import { BackLink, SaveLabelForm, useLabelSaving, useRestored } from '../components/SaveLabel'
-import { DensitySelect, SizeFields, ZplHelp } from '../components/Thermal'
+import { DensitySelect, LetterProof, SizeFields, ZplHelp } from '../components/Thermal'
 import { Notice, button, card, field, primaryButton, smallButton } from '../components/ui'
 import type { SavedLabel } from '../lib/api'
 import { downloadPdf, downloadZpl, fileBase, openPdf } from '../lib/browser'
@@ -164,7 +164,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
     }
   }
 
-  async function makePdf() {
+  async function makePdf(letterProof = false) {
     const canvas = document.createElement('canvas')
     const pngs: Uint8Array[] = []
     try {
@@ -174,7 +174,7 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
         pngs.push(await canvasPng(canvas))
       }
 
-      return (await renderPdf({ type: 'image', pngs, width, height })).bytes
+      return (await renderPdf({ type: 'image', letterProof, pngs, width, height })).bytes
     } finally {
       setProgress(null)
     }
@@ -264,6 +264,8 @@ export function UploadedLabel({ label, start, picker }: { label?: SavedLabel, st
           <p className="text-xs text-slate-600 dark:text-slate-400">
             {file && file.labels.length > 1 && `Prints all ${file.labels.length} labels. `}The PDF is a picture of the preview, with each label once.
           </p>
+          <LetterProof width={width} height={height} disabled={!pages || busy}
+            onClick={() => void run(() => downloadPdf(() => makePdf(true), `${filename}-letter-proof.pdf`), 'Could not make the PDF.')} />
           <ZplHelp filename={`${filename}.zpl`} />
         </section>
       </div>

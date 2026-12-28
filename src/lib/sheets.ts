@@ -99,3 +99,8 @@ export function describeSheet(sheetNumber: string): string {
 
   return `Avery ${sheetNumber} — ${formatInches(spec.labelHeight)}" × ${formatInches(spec.labelWidth)}" (${labelsPerPage(spec)} per page)`
 }
+
+/** Leave half an inch on each edge for cut marks and the printer's margins. */
+export function fitsLetterProof(width: number, height: number): boolean {
+  return width > 0 && height > 0 && width <= PAGE_WIDTH_INCHES - 1 && height <= PAGE_HEIGHT_INCHES - 1
+}

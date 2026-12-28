@@ -5,7 +5,7 @@ import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS, buildJob } from '../src/lib/layout'
-import { type LoadUnicodeFont, calibrationPdf, labelsPdf } from '../src/lib/pdf'
+import { type LoadUnicodeFont, calibrationPdf, imagePdf, labelsPdf } from '../src/lib/pdf'
 import { SHEETS } from '../src/lib/sheets'
 
 describe('labelsPdf', () => {
@@ -81,5 +81,25 @@ describe('calibrationPdf', () => {
   it('is a single letter page', async () => {
     const pdf = await PDFDocument.load(await calibrationPdf('5160', SHEETS['5160']!))
     expect(pdf.getPageCount()).toBe(1)
+  })
+})
+
+describe('thermal proofs on US Letter', () => {
+  it('refuses oversized image proofs before decoding or scaling the picture', async () => {
+    for (const [w, h] of [[7.51, 10], [7.5, 10.01]] as const) {
+      await expect(imagePdf([new Uint8Array()], w, h, true)).rejects.toThrow(/too large/)
+    }
+  })
+
+  it('centres every label without resizing it or changing the normal export', async () => {
+    const job = buildJob('Alpha\tOne\nBeta\tTwo', { ...DEFAULT_SETTINGS, sheet: 'thermal-4x6' })
+    const proof = await PDFDocument.load((await labelsPdf(job, undefined, true)).bytes)
+    expect(proof.getPageCount()).toBe(2)
+    for (const page of proof.getPages()) {
+      expect(page.getSize()).toEqual({ width: 612, height: 792 })
+      expect(page.getTrimBox()).toEqual({ x: 162, y: 180, width: 288, height: 432 })
+    }
+    const native = await PDFDocument.load((await labelsPdf(job)).bytes)
+    expect(native.getPage(0).getSize()).toEqual({ width: 288, height: 432 })
   })
 })
