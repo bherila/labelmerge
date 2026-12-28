@@ -159,7 +159,7 @@ export const TOOLS = [
   tool({
     name: 'sheets_list',
     title: 'Supported label sheets',
-    description: 'The Avery sheets (US Letter and A4) and single thermal labels labelmerge prints on, with paper, label size and labels per page. Ask which paper the person has when it is not clear. A thermal label prints from a PDF or, on a Zebra-compatible printer, from a ZPL file the page makes.',
+    description: 'The Avery sheets (US Letter and A4) and single thermal labels labelmerge prints on, with paper, shape, label size and labels per page. Ask which paper the person has when it is not clear. A thermal label prints from a PDF or, on a Zebra-compatible printer, from a ZPL file the page makes.',
     scope: 'lists:read',
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -168,7 +168,7 @@ export const TOOLS = [
         const family = AVERY.find((item) => item.spec === spec)
         return {
           sheet, thermal: spec.thermal, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec),
-          columns: spec.columns, rows: spec.rows, size: sheetSize(spec), ...(!spec.thermal && { paper: isA4(spec) ? 'A4' : 'US Letter' }),
+          columns: spec.columns, rows: spec.rows, size: sheetSize(spec), shape: spec.shape ?? 'rectangle', ...(!spec.thermal && { paper: isA4(spec) ? 'A4' : 'US Letter' }),
           ...(family && { template: family.products[0], purpose: family.purpose, designerUrl: new URL(`/labels/new?mode=return&sheet=${sheet}`, origin).href }),
         }
       }),

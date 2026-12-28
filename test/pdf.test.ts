@@ -43,6 +43,11 @@ describe('labelsPdf', () => {
     expect(baseline).toBeLessThan(250.9)
   })
 
+  it('refuses text too wide for a round label', async () => {
+    const job = buildJob('W'.repeat(60), { ...DEFAULT_SETTINGS, sheet: '6450' })
+    await expect(labelsPdf(job)).rejects.toThrow(/Label 1 is too wide/)
+  })
+
   it('replaces characters the standard font cannot show and reports the labels', async () => {
     const job = buildJob('José Müller\n\n山田太郎\n\nPlain', { ...DEFAULT_SETTINGS, skip: 3 })
     const result = await labelsPdf(job)
@@ -99,6 +104,16 @@ describe('calibrationPdf', () => {
   it('is a single letter page', async () => {
     const pdf = await PDFDocument.load(await calibrationPdf('5160', SHEETS['5160']!))
     expect(pdf.getPageCount()).toBe(1)
+    expect(commands(pdf.getPage(0))).not.toMatch(/ c$/m)
+  })
+
+  it('outlines and clips each round label, on the paper it is for', async () => {
+    const page = (await PDFDocument.load(await calibrationPdf('L3415', SHEETS.L3415!))).getPage(0)
+    expect(page.getSize().width).toBeCloseTo(595.2756, 3)
+    const drawn = commands(page)
+    expect(drawn.match(/^W$/gm)).toHaveLength(24)
+    // Four curves to clip the grid lines and four for the outline.
+    expect(drawn.match(/ c$/gm)).toHaveLength(24 * 8)
   })
 })
 

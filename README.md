@@ -17,7 +17,7 @@ label. Live at
   Paper can be up to 24″ per side, with up to 24 rows and 24 columns (256 labels total).
   Labels can be 0.5–8.5″ wide and 0.5–12″ tall.
 - **Find an Avery template** searches US Letter and A4 layouts by product number, dimensions, paper
-  or use: `8167`, `2 x 4`, `L7160`, `63.5 x 38.1`, `A4`. A4 sizes are in millimeters.
+  or use: `8167`, `2 x 4`, `L7160`, `63.5 x 38.1`, `A4`, `round`. A4 sizes are in millimeters.
   The [Avery template catalog](https://www.avery.com/templates) lists compatible products.
   The same stock numbers work in Quick labels, saved lists and the MCP tools. `sheets_list`
   includes each product’s template family, grid and link to the designer.
@@ -28,6 +28,7 @@ label. Live at
   | Return address | 5167 (80), 5195 (60) |
   | Shipping | 5163 (10), 5164 (6), 5168 (4, portrait), 5126 (2) |
   | File folders, name badges, squares, full sheets | 5266 (30), 5395 (8), 22806 (12), 5165 (1) |
+  | Round, by diameter | 1″: 6450 (63); 1½″: 94506 (20), 94091 (30); 1⅔″: 5293 (24); 2″: 22807 (12); 2½″: 22830 (9), 5294 (12); 3″: 94513 (6) |
 
   | Use, A4 | Avery products (labels per sheet) |
   | --- | --- |
@@ -36,11 +37,15 @@ label. Live at
   | Shipping | L7165 (8), L7166 (6), L7169 (4), L7168 (2), 3655 (2) |
   | Files | L7172 (18, ring binder), L7171 (4, lever arch) |
   | Multipurpose, full sheets | L7654 (40), 3474 (24), 3475 (24), 3427 (8), L7167 (1), 3478 (1) |
+  | Round, by diameter | 40 mm: L3415, L7780 (24); 60 mm: L3416, L7106 (12); 63.5 mm: L7630, L7670 (12) |
 
-  Print a calibration sheet at **100% / Actual size** on plain paper and check all four corners
-  against your stock. Print A4 stock on A4 paper. Recheck old printer offsets for the 5161–5164 families. The second column
-  now includes the 3/16″ gutter and fractional row heights keep their full precision.
-  Full-width stock may extend beyond the printer’s printable area.
+  Text on a round label is centered and each line shrinks to the width of the circle at its height.
+  Designs for round labels are cut off at the circle.
+
+  Print a calibration sheet at **100% / Actual size** on plain paper of the same size and check all
+  four corners (or the circles) against your stock. Recheck old printer offsets for the 5161–5164
+  families. The second column now includes the 3/16″ gutter and fractional row heights keep their
+  full precision. Full-width stock may extend beyond the printer’s printable area.
 - **Thermal labels** from 2.25" × 1.25" to 4" × 6": download ZPL for Zebra-compatible printers, or
   a PDF with one label per page. The preview is drawn from the ZPL itself.
 - **Single labels**: a visual editor for one-off labels such as storage boxes. Place text, Code 128

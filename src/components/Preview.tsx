@@ -136,7 +136,7 @@ function SheetOutlines({ job }: { job: Job }) {
       cells.push(
         <div
           key={`${row}-${column}`}
-          className="absolute rounded-md border border-dashed border-slate-300"
+          className={`absolute border border-dashed border-slate-300 ${spec.shape ? 'rounded-full' : 'rounded-md'}`}
           style={{ left: (spec.leftMargin + column * spec.hPitch) * PX, top: (spec.topMargin + row * spec.vPitch) * PX, width: spec.labelWidth * PX, height: spec.labelHeight * PX }}
         />,
       )

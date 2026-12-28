@@ -1,5 +1,5 @@
 import { type ReturnSheet, returnSpec, validSheetCount } from './returnSheet'
-import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, clip, concatTransformationMatrix, endPath, rectangle, rgb } from 'pdf-lib'
+import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, appendBezierCurve, clip, concatTransformationMatrix, endPath, moveTo, popGraphicsState, pushGraphicsState, rectangle, rgb } from 'pdf-lib'
 
 import type { Offset } from './calibration'
 import { type Job, type Measure, pagesOf, placeLabel } from './layout'
@@ -184,7 +184,7 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, let
         if (line.text === '') {
           continue
         }
-        if (measure(line.text, line.size, line.bold) > placed.innerWidthPoints + 0.001) {
+        if (measure(line.text, line.size, line.bold) > line.roomPoints + 0.001) {
           const number = pageIndex * perPage + index - skip + 1
           throw new Error(`Label ${number} is too wide. Reduce the horizontal margin or shorten the line.`)
         }
@@ -213,6 +213,17 @@ export async function imagePdf(pngs: Uint8Array[], width: number, height: number
   return pdf.save()
 }
 
+/** Keep what is drawn next, until `popGraphicsState`, inside a circle. In points. */
+function clipToCircle(page: PDFPage, x: number, y: number, r: number): void {
+  const k = r * 0.5522847498 // How far a cubic curve's handles reach to draw a quarter circle.
+  page.pushOperators(
+    pushGraphicsState(), moveTo(x + r, y),
+    appendBezierCurve(x + r, y + k, x + k, y + r, x, y + r), appendBezierCurve(x - k, y + r, x - r, y + k, x - r, y),
+    appendBezierCurve(x - r, y - k, x - k, y - r, x, y - r), appendBezierCurve(x + k, y - r, x + r, y - k, x + r, y),
+    clip(), endPath(),
+  )
+}
+
 /** Embed the design once and place it at the exact stock dimensions on every sheet. */
 export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: number, offset?: Offset): Promise<Uint8Array> {
   if (!validSheetCount(count)) throw new Error('Invalid sheet count.')
@@ -224,12 +235,15 @@ export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: numb
     applyOffset(page, offset)
     for (let row = 0; row < spec.rows; row++) {
       for (let col = 0; col < spec.columns; col++) {
-        page.drawImage(image, {
+        const cell = {
           x: (spec.leftMargin + col * spec.hPitch) * POINTS,
           y: (spec.pageHeight - spec.topMargin - row * spec.vPitch - spec.labelHeight) * POINTS,
           width: spec.labelWidth * POINTS,
           height: spec.labelHeight * POINTS,
-        })
+        }
+        if (spec.shape) clipToCircle(page, cell.x + cell.width / 2, cell.y + cell.height / 2, cell.width / 2)
+        page.drawImage(image, cell)
+        if (spec.shape) page.pushOperators(popGraphicsState())
       }
     }
   }
@@ -247,7 +261,7 @@ function line(page: PDFPage, x1: number, y1: number, x2: number, y2: number, thi
 
 /**
  * One sheet with every label's outline, a quarter-inch grid and a red crosshair at each label's
- * corner. Print it on plain paper and hold it against a label sheet to check the printer's
+ * corner, or at the centre of a round label. Print it on plain paper and hold it against a label sheet to check the printer's
  * alignment before printing labels.
  */
 export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offset?: Offset): Promise<Uint8Array> {
@@ -267,25 +281,29 @@ export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offse
       const x = spec.leftMargin + column * spec.hPitch
       const y = spec.topMargin + row * spec.vPitch
 
+      const radius = spec.shape ? spec.labelWidth / 2 : 0
+      const bottomLeft = { x: x * POINTS, y: page.getHeight() - (y + spec.labelHeight) * POINTS }
+      if (radius) clipToCircle(page, bottomLeft.x + radius * POINTS, bottomLeft.y + radius * POINTS, radius * POINTS)
       for (let offset = 0.25; offset < spec.labelWidth; offset += 0.25) {
         line(page, x + offset, y, x + offset, y + spec.labelHeight, 0.002, 0.69)
       }
       for (let offset = 0.25; offset < spec.labelHeight; offset += 0.25) {
         line(page, x, y + offset, x + spec.labelWidth, y + offset, 0.002, 0.69)
       }
+      if (radius) page.pushOperators(popGraphicsState())
 
-      page.drawRectangle({
-        x: x * POINTS,
-        y: page.getHeight() - (y + spec.labelHeight) * POINTS,
-        width: spec.labelWidth * POINTS,
-        height: spec.labelHeight * POINTS,
-        borderColor: rgb(0.47, 0.47, 0.47),
-        borderWidth: 0.003 * POINTS,
-      })
+      const outline = { borderColor: rgb(0.47, 0.47, 0.47), borderWidth: 0.003 * POINTS }
+      if (radius) {
+        page.drawCircle({ x: bottomLeft.x + radius * POINTS, y: bottomLeft.y + radius * POINTS, size: radius * POINTS, ...outline })
+      } else {
+        page.drawRectangle({ ...bottomLeft, width: spec.labelWidth * POINTS, height: spec.labelHeight * POINTS, ...outline })
+      }
 
+      const crossX = (x + radius) * POINTS
+      const crossY = page.getHeight() - (y + radius) * POINTS
       const red = { thickness: 0.006 * POINTS, color: rgb(0.7, 0, 0) }
-      page.drawLine({ start: { x: (x - 0.08) * POINTS, y: page.getHeight() - y * POINTS }, end: { x: (x + 0.08) * POINTS, y: page.getHeight() - y * POINTS }, ...red })
-      page.drawLine({ start: { x: x * POINTS, y: page.getHeight() - (y - 0.08) * POINTS }, end: { x: x * POINTS, y: page.getHeight() - (y + 0.08) * POINTS }, ...red })
+      page.drawLine({ start: { x: crossX - 0.08 * POINTS, y: crossY }, end: { x: crossX + 0.08 * POINTS, y: crossY }, ...red })
+      page.drawLine({ start: { x: crossX, y: crossY + 0.08 * POINTS }, end: { x: crossX, y: crossY - 0.08 * POINTS }, ...red })
     }
   }
 

@@ -40,10 +40,11 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
       )}
       <label className="text-sm">
         Vertical alignment
-        <select className={field} disabled={readOnly} value={settings.verticalAlign} onChange={(event) => onSaved({ verticalAlign: event.target.value === 'center' ? 'center' : 'top' })}>
+        <select className={field} disabled={readOnly || !!spec.shape} value={spec.shape ? 'center' : settings.verticalAlign} onChange={(event) => onSaved({ verticalAlign: event.target.value === 'center' ? 'center' : 'top' })}>
           <option value="top">Top</option>
           <option value="center">Center</option>
         </select>
+        {spec.shape && <span className={hint}>Always centered on round stock.</span>}
       </label>
       <label className="text-sm">
         Font size (pt)

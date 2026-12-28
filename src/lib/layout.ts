@@ -121,9 +121,10 @@ export function buildJobFromLabels(parsed: Label[], settingsInput: LabelSettings
     return empty('Reduce the horizontal margin to leave space for text.')
   }
   const height = spec.labelHeight - 2 * (LABEL_PADDING_INCHES + settings.verticalMargin)
-  const overflow = parsed.findIndex((label) => label.length * lineHeightInches(FLOOR_FONT_SIZE) > height + 1e-9)
+  const overflow = parsed.findIndex((label) => label.length * lineHeightInches(FLOOR_FONT_SIZE) > height + 1e-9
+    || lineRooms(spec, settings, label.length, FLOOR_FONT_SIZE).some((room) => room <= 0))
   if (overflow !== -1) {
-    return empty(`Label ${overflow + 1} is too tall. Reduce the vertical margin or use fewer lines.`)
+    return empty(`Label ${overflow + 1} is too tall. Reduce the ${spec.shape ? 'margins' : 'vertical margin'} or use fewer lines.`)
   }
 
   const labelCount = parsed.length + settings.copies - 1
@@ -155,6 +156,25 @@ export function lineHeightInches(fontSize: number): number {
   return (fontSize / 72) * LINE_HEIGHT_FACTOR
 }
 
+/**
+ * How wide each line may be, in points, when `count` lines are set at `size`. On a round label the
+ * block is centred, and a line's box has to fit inside the circle, so the outer lines get less.
+ */
+function lineRooms(spec: SheetSpec, settings: LabelSettings, count: number, size: number): number[] {
+  const insetX = LABEL_PADDING_INCHES + settings.horizontalMargin
+  if (!spec.shape) {
+    return Array.from({ length: count }, () => (spec.labelWidth - insetX * 2) * 72)
+  }
+  const radius = spec.labelWidth / 2 - LABEL_PADDING_INCHES
+  const lineHeight = lineHeightInches(size)
+
+  return Array.from({ length: count }, (_, index) => {
+    const fromCentre = (Math.abs(index - (count - 1) / 2) + 0.5) * lineHeight
+    const halfChord = Math.sqrt(Math.max(0, radius ** 2 - fromCentre ** 2))
+    return Math.max(0, halfChord - settings.horizontalMargin) * 2 * 72
+  })
+}
+
 export interface PlacedLine {
   text: string
   bold: boolean
@@ -163,6 +183,8 @@ export interface PlacedLine {
   top: number
   /** Left edge of the text, in inches from the left of the page. */
   left: number
+  /** The widest this line may be, in points. */
+  roomPoints: number
 }
 
 export interface PlacedLabel {
@@ -172,7 +194,6 @@ export interface PlacedLabel {
   height: number
   /** Distance between baselines, shared by every line of the label. */
   lineHeight: number
-  innerWidthPoints: number
   lines: PlacedLine[]
 }
 
@@ -181,6 +202,7 @@ export interface PlacedLabel {
  * point until every line fits the label's width and the lines fit its height, stopping at
  * `MIN_FONT_SIZE`. A line still too wide at that size is shrunk on its own (down to
  * `FLOOR_FONT_SIZE`) and additional vertical margins can shrink the block to the same floor.
+ * Text on a round label is centred both ways, whatever the vertical alignment.
  */
 export function placeLabel(lines: Label, slot: number, job: Job, measure: Measure): PlacedLabel {
   const { spec, settings } = job
@@ -190,12 +212,15 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
   const top = spec.topMargin + row * spec.vPitch
   const insetX = LABEL_PADDING_INCHES + settings.horizontalMargin
   const insetY = LABEL_PADDING_INCHES + settings.verticalMargin
-  const innerWidth = (spec.labelWidth - insetX * 2) * 72
   const innerHeight = spec.labelHeight - insetY * 2
   const bold = (index: number) => settings.boldFirstLine && index === 0
 
-  const fits = (size: number) => lines.length * lineHeightInches(size) <= innerHeight
-    && lines.every((line, index) => measure(line, size, bold(index)) <= innerWidth)
+  /** Whether the block fits when its lines are printed no smaller than `lineSize`. */
+  const fits = (size: number, lineSize = size) => {
+    const rooms = lineRooms(spec, settings, lines.length, size)
+    return lines.length * lineHeightInches(size) <= innerHeight
+      && lines.every((line, index) => measure(line, lineSize, bold(index)) <= rooms[index]!)
+  }
 
   let size = Math.max(MIN_FONT_SIZE, settings.fontSize)
   while (size > MIN_FONT_SIZE && !fits(size)) {
@@ -203,13 +228,15 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
   }
 
   // A reduced height can require a smaller block even when each line fits horizontally.
-  while (size > FLOOR_FONT_SIZE && lines.length * lineHeightInches(size) > innerHeight) {
+  // On a round label it also widens the outer lines, so shrink until each can fit at the floor.
+  while (size > FLOOR_FONT_SIZE && (spec.shape ? !fits(size, FLOOR_FONT_SIZE) : lines.length * lineHeightInches(size) > innerHeight)) {
     size -= 0.5
   }
   const lineHeight = lineHeightInches(size)
   const blockHeight = lines.length * lineHeight
+  const rooms = lineRooms(spec, settings, lines.length, size)
   const startTop = top + insetY
-    + (settings.verticalAlign === 'center' ? Math.max(0, (innerHeight - blockHeight) / 2) : 0)
+    + (spec.shape || settings.verticalAlign === 'center' ? Math.max(0, (innerHeight - blockHeight) / 2) : 0)
 
   return {
     left,
@@ -217,12 +244,13 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
     width: spec.labelWidth,
     height: spec.labelHeight,
     lineHeight,
-    innerWidthPoints: innerWidth,
     lines: lines.map((text, index) => {
       const width = measure(text, size, bold(index))
-      const lineSize = width > innerWidth ? Math.max(FLOOR_FONT_SIZE, (size * innerWidth) / width) : size
+      const roomPoints = rooms[index]!
+      const lineSize = width > roomPoints ? Math.max(FLOOR_FONT_SIZE, (size * roomPoints) / width) : size
+      const lineLeft = spec.shape ? left + (spec.labelWidth - measure(text, lineSize, bold(index)) / 72) / 2 : left + insetX
 
-      return { text, bold: bold(index), size: lineSize, top: startTop + index * lineHeight, left: left + insetX }
+      return { text, bold: bold(index), size: lineSize, top: startTop + index * lineHeight, left: lineLeft, roomPoints }
     }),
   }
 }

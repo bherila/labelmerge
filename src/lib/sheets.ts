@@ -18,6 +18,8 @@ export interface SheetSpec {
   pageHeight: number
   /** Fed one at a time by a thermal printer, so it can also be printed as ZPL. */
   thermal: boolean
+  /** Absent for a rectangle. A round label's width and height are both its diameter. */
+  shape?: 'round'
 }
 
 export const PAGE_WIDTH_INCHES = 8.5
@@ -45,6 +47,8 @@ function a4(...stock: Grid): SheetSpec {
   return spec
 }
 
+const circles = (spec: SheetSpec, topMargin = spec.topMargin): SheetSpec => ({ ...spec, topMargin, shape: 'round' })
+
 function thermal(width: number, height: number): SheetSpec {
   return { labelWidth: width, labelHeight: height, columns: 1, rows: 1, topMargin: 0, leftMargin: 0, hPitch: width, vPitch: height, pageWidth: width, pageHeight: height, thermal: true }
 }
@@ -65,6 +69,16 @@ export const AVERY = [
   { purpose: 'Name badge', spec: letter(3.375, 7 / 3, 2, 4, 3.75, 2.5), products: '5395 25395 42395 45395 48395 8395 85395 88395'.split(' ') },
   { purpose: 'Square', spec: letter(2, 2, 3, 4, 2.625, 31 / 12), products: '22806 22565 22816 22853 22960 5908 64503 64510'.split(' ') },
   { purpose: 'Full sheet', spec: letter(8.5, 11, 1, 1), products: '5165 15265 15665 18665 22512 48809 5265 5353 64506 8165 8255 8465 8665 95920'.split(' ') },
+  // Circles measured in the PDF template on each product's page. Two of the grids sit a little high.
+  // Avery sells the 1.625″ circle as 1-2/3″.
+  { purpose: 'Round', spec: circles(letter(1, 1, 7, 9, 13 / 12, 1.125)), products: '6450 94066'.split(' ') },
+  { purpose: 'Round', spec: circles(letter(1.5, 1.5, 4, 5, 2, 2)), products: ['94506'] },
+  { purpose: 'Round', spec: circles(letter(1.5, 1.5, 5, 6, 1.625, 1.625)), products: ['94091'] },
+  { purpose: '1-2/3″ round', spec: circles(letter(1.625, 1.625, 4, 6, 2, 5 / 3), 0.5), products: '5293 4330'.split(' ') },
+  { purpose: 'Round', spec: circles(letter(2, 2, 3, 4, 2.625, 31 / 12)), products: '22807 22205 22612 22817 22825 22877 22923 22933 40105 41464 41494 5657 5907 64502 92807 94501'.split(' ') },
+  { purpose: 'Round', spec: circles(letter(2.5, 2.5, 3, 3, 2.6875, 3.625)), products: '22830 22562 22808 22818 22856 22924 22962 27953 41462 41493 5639 72830'.split(' ') },
+  { purpose: 'Round', spec: circles(letter(2.5, 2.5, 3, 4, 2.75, 81 / 32), 0.4375), products: '5294 45294'.split(' ') },
+  { purpose: 'Round', spec: circles(letter(3, 3, 2, 3, 4.25, 3.375)), products: ['94513'] },
   // A4, in millimetres. Sizes: https://www.avery.co.uk/template-<product> and avery-zweckform.com.
   // Grids: LibreOffice's labels.xml, checked against https://www.labelplanet.co.uk/label-templates/.
   { purpose: 'Address', spec: a4(63.5, 38.1, 3, 7, 66.04), products: ['L7160'] },
@@ -89,6 +103,9 @@ export const AVERY = [
   { purpose: 'Multipurpose', spec: a4(105, 74.25, 2, 4), products: ['3427'] },
   { purpose: 'Full sheet', spec: a4(199.6, 289.05, 1, 1), products: ['L7167'] },
   { purpose: 'Full sheet', spec: a4(210, 297, 1, 1), products: ['3478'] },
+  { purpose: 'Round', spec: circles(a4(40, 40, 4, 6, 46, 46)), products: 'L3415 L7780'.split(' ') },
+  { purpose: 'Round', spec: circles(a4(60, 60, 3, 4, 67, 67)), products: 'L3416 L7106'.split(' ') },
+  { purpose: 'Round', spec: circles(a4(63.5, 63.5, 3, 4, 68, 68)), products: 'L7630 L7670'.split(' ') },
 ]
 
 export const SHEETS: Readonly<Record<string, SheetSpec>> = {
@@ -130,10 +147,11 @@ function dimensions(spec: SheetSpec): [string, string] {
   return [format(spec.labelWidth), format(spec.labelHeight)]
 }
 
-/** The label's size as its packet gives it: `2.625" × 1"` or `63.5 × 38.1 mm`. */
+/** The label's size as its packet gives it: `2.625" × 1"`, `63.5 × 38.1 mm` or `2" round`. */
 export function sheetSize(spec: SheetSpec): string {
   const [w, h] = dimensions(spec)
-  return isA4(spec) ? `${w} × ${h} mm` : `${w}" × ${h}"`
+  if (isA4(spec)) return spec.shape ? `${w} mm round` : `${w} × ${h} mm`
+  return spec.shape ? `${w}" round` : `${w}" × ${h}"`
 }
 
 /** What to call the stock in a sentence: `Avery 5160`, `Avery L7160 (A4)`, or `4" × 6" thermal`. */
@@ -179,9 +197,9 @@ export function findTemplates(query: string) {
     const [w, h] = dimensions(spec)
     const known = (match: (id: string) => boolean) => products.find((id) => match(id.toLowerCase()) || match(id.replace('L', '')))
     const product = known((id) => id === term) ?? known((id) => id.startsWith(term))
-    const text = `${normalizeQuery(purpose)} ${w}x${h} ${h}x${w} ${labelsPerPage(spec)}-up`
-    // Millimetres match from their first digit, so 1 × 2 inches is not found in 38.1 × 21.2 mm.
-    if (!product && !(isA4(spec) ? ` ${text}`.includes(` ${term}`) : text.includes(term))) return []
+    const text = `${normalizeQuery(purpose)} ${spec.shape ? `${w} round` : `${w}x${h} ${h}x${w}`} ${labelsPerPage(spec)}-up`
+    // Millimetres and diameters match from their first digit, so 1 × 2 inches is not found in 38.1 × 21.2 mm.
+    if (!product && !(isA4(spec) || spec.shape ? ` ${text}`.includes(` ${term}`) : text.includes(term))) return []
     return [{ sheet: product ?? products[0]!, spec, purpose }]
   })
 }

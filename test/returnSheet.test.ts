@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 
 import { blankDesign, onSheet, parseDesign } from '../src/lib/design'
 import { calibrationPdf, repeatPdf } from '../src/lib/pdf'
-import { parseSheet, returnSpec, sheetKey } from '../src/lib/returnSheet'
+import { customPaper, parseSheet, returnSpec, sheetKey } from '../src/lib/returnSheet'
 import { designZpl } from '../src/lib/zpl'
 
 const stock = { pageWidth: 6, pageHeight: 4, labelWidth: 2.5, labelHeight: 1, leftMargin: 0.25, topMargin: 0.25, columns: 2, rows: 3, gapX: 0.5, gapY: 0.25 }
@@ -27,6 +27,58 @@ it('persists only matching sheet geometry and keeps artwork on stock changes', (
   expect(result.zpl).toContain('12 Market St')
   expect(result.problems).toEqual([])
   expect(result.bounds.get(element.id)!.h).toBeLessThanOrEqual(0.5)
+})
+
+const estimate = (s: string, size: number) => s.length * size * 0.5
+const corners = ({ x, y, w, h }: { x: number, y: number, w: number, h: number }) => [[x, y], [x + w, y], [x, y + h], [x + w, y + h]] as const
+
+it('starts an address inside a round label, from new or after switching to one', () => {
+  const typed = onSheet(blankDesign(), '5167')
+  ;(typed.elements[0] as { text: string }).text = 'Example\n12 Market St\nExample City'
+  for (const [sheet, diameter] of [['6450', 1], ['94506', 1.5], ['22807', 2], ['L7630', 2.5]] as const) {
+    const round = onSheet(typed, sheet)
+    expect(round.elements).toMatchObject([{ id: typed.elements[0]!.id, text: 'Example\n12 Market St\nExample City', align: 'center' }])
+    expect(onSheet(blankDesign(), sheet).elements).toMatchObject([{ ...round.elements[0], id: expect.anything(), text: '' }])
+    expect(parseDesign(round)).toEqual(round)
+    const { zpl, problems } = designZpl(round, 12, estimate)
+    expect(problems).toEqual([])
+    // Every printed line, from its field: x, y, text size, block width and text, in dots.
+    const printed = [...zpl.matchAll(/\^FO(\d+),(\d+)\^A0N,(\d+),\d+\^FB(\d+),1,0,C\^FH\^FD(.*?)\^FS/g)]
+    expect(printed.length).toBeGreaterThanOrEqual(3)
+    const radius = diameter * 25.4 * 12 / 2
+    for (const [, x, y, size, block, text] of printed) {
+      const w = estimate(text!, Number(size)) * 0.9
+      for (const [cx, cy] of corners({ x: Number(x) + (Number(block) - w) / 2, y: Number(y), w, h: Number(size) })) {
+        expect(Math.hypot(cx - radius, cy - radius), `${sheet} ${text}`).toBeLessThanOrEqual(radius + 3)
+      }
+    }
+    expect(onSheet(round, '5167')).toEqual(typed)
+  }
+})
+
+it('moves arranged artwork into the circle and reports what is left outside it', () => {
+  const design = onSheet(blankDesign(), '5160')
+  design.elements = [{ id: 'corner-box', type: 'box', x: 0, y: 0, w: 2.625, h: 1, thickness: 0.02, filled: false }]
+  const round = onSheet(design, '22807')
+  for (const [x, y] of corners(round.elements[0] as never)) expect(Math.hypot(x - 1, y - 1)).toBeLessThanOrEqual(1.001)
+  const qr = { id: 'corner-code', type: 'qr' as const, x: 0, y: 0, w: 0.6, text: 'https://example.test' }
+  expect(designZpl({ ...round, elements: [qr] }, 12, estimate).problems).toMatchObject([{ id: 'corner-code', message: expect.stringContaining('outside') }])
+  expect(designZpl({ ...round, elements: [{ ...qr, x: 0.7, y: 0.7 }] }, 12, estimate).problems).toEqual([])
+  expect(customPaper(returnSpec('22807'))).not.toHaveProperty('shape')
+})
+
+it('clips artwork to the circle of every round label, and only there', async () => {
+  const drawn = async (sheet: string) => {
+    const page = (await PDFDocument.load(await repeatPdf(png, sheet, 1))).getPage(0)
+    return new TextDecoder().decode(decodePDFRawStream((page.node.Contents() as PDFArray).lookup(0, PDFRawStream)).decode())
+  }
+  const round = await drawn('22807')
+  // Save, trace the circle, clip, draw the picture, restore: twelve times.
+  expect(round.match(/q\n[\d.]+ [\d.]+ m\n(?:[-\d. ]+ c\n){4}W\nn\nq\n[^W]*? Do\nQ\nQ/g)).toHaveLength(12)
+  // The first circle is centred 1.625 in across and 1.625 in down, with a radius of 1 in.
+  expect(round).toContain('189 675 m')
+  for (const point of ['117 747 c', '45 675 c', '117 603 c', '189 675 c']) expect(round).toContain(point)
+  expect(await drawn('5167')).not.toMatch(/^W$/m)
 })
 
 it('places every copy on each calibrated custom page at actual size, including the last corner', async () => {

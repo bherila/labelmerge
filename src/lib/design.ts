@@ -156,21 +156,33 @@ export function blankDesign(width = 4, height = 6, landscape = false): Design {
 
 const MARGIN = 0.2
 
+export function isRound(design: Pick<Design, 'returnSheet'>): boolean {
+  return design.returnSheet !== undefined && returnSpec(design.returnSheet).shape === 'round'
+}
+
+/** Where artwork belongs: the whole label or, on a round one, the largest square inside the circle. */
+function artArea(design: Design): { inset: number, width: number, height: number } {
+  const { width, height } = designSize(design)
+  const inset = isRound(design) ? round(width * (1 - Math.SQRT1_2) / 2) : 0
+  return { inset, width: width - 2 * inset, height: height - 2 * inset }
+}
+
 export function newElement(type: DesignElement['type'], design: Design): DesignElement {
   const { width, height } = designSize(design)
   const id = newEntryId()
-  const inner = round(Math.max(MIN_CODE_INCHES, width - MARGIN * 2))
+  const margin = artArea(design).inset || MARGIN
+  const inner = round(Math.max(MIN_CODE_INCHES, width - margin * 2))
   // Below what is already there when there is room, so a new element is not hidden behind another.
-  const y = round(clamp(MARGIN + design.elements.length * 0.3, 0, height / 2))
+  const y = round(clamp(margin + design.elements.length * 0.3, 0, height / 2))
   switch (type) {
     case 'text':
-      return { id, type, x: MARGIN, y, w: inner, text: 'Text', size: 24, align: 'left' }
+      return { id, type, x: margin, y, w: inner, text: 'Text', size: 24, align: 'left' }
     case 'barcode':
-      return { id, type, x: MARGIN, y, w: round(Math.min(inner, 2.5)), h: round(Math.min(0.6, height / 3)), text: 'ABC-123', caption: true }
+      return { id, type, x: margin, y, w: round(Math.min(inner, 2.5)), h: round(Math.min(0.6, height / 3)), text: 'ABC-123', caption: true }
     case 'qr':
-      return { id, type, x: MARGIN, y, w: round(Math.min(inner, height / 2, 1.2)), text: 'https://' }
+      return { id, type, x: margin, y, w: round(Math.min(inner, height / 2, 1.2)), text: 'https://' }
     case 'box':
-      return { id, type, x: MARGIN, y, w: round(Math.min(inner, 2)), h: round(Math.min(1, height / 3)), thickness: 0.02, filled: false }
+      return { id, type, x: margin, y, w: round(Math.min(inner, 2)), h: round(Math.min(1, height / 3)), thickness: 0.02, filled: false }
   }
 }
 
@@ -204,23 +216,42 @@ export function addressDesign(base: Design): Design {
   }
 }
 
+/** The empty address a new return label starts with: at the top left, or centred on a round label. */
+function addressPlace(design: Design): Pick<TextElement, 'x' | 'y' | 'w' | 'size' | 'align'> {
+  const { width, height } = designSize(design)
+  if (isRound(design)) {
+    const { inset, width: w } = artArea(design)
+    // Three lines of 11 point type sit in the middle; more lines grow down and then shrink.
+    return { x: inset, y: round(Math.max(inset, (height - 0.55) / 2)), w: round(w), size: 11, align: 'center' }
+  }
+  const inset = round(Math.min(0.1, height / 10, width / 10))
+  return { x: inset, y: inset, w: round(width - 2 * inset), size: 11, align: 'left' }
+}
+
 /** Keep the artwork in the same relative position when switching sheets. */
 export function onSheet(base: Design, returnSheet: ReturnSheet): Design {
   const spec = returnSpec(returnSheet)
-  const width = round(spec.labelWidth)
-  const height = round(spec.labelHeight)
-  const from = designSize(base)
-  const sx = width / from.width
-  const sy = height / from.height
+  const next: Design = { ...blankDesign(round(spec.labelWidth), round(spec.labelHeight)), returnSheet }
+  const from = artArea(base)
+  const to = artArea(next)
+  const sx = to.width / from.width
+  const sy = to.height / from.height
   const scale = (n: number, factor: number, min = 0) => round(clamp(n * factor, min, MAX_LABEL_HEIGHT))
-  const elements = base.elements.map((element) => ({
-    ...element, x: scale(element.x, sx), y: scale(element.y, sy),
-    w: scale(element.w, element.type === 'qr' ? Math.min(sx, sy) : sx, MIN_ELEMENT_INCHES),
-    ...('h' in element ? { h: scale(element.h, sy, MIN_ELEMENT_INCHES) } : {}),
-  }))
+  const place = (n: number, factor: number) => round(clamp((n - from.inset) * factor + to.inset, 0, MAX_LABEL_HEIGHT))
+  const start = base.returnSheet && Object.entries(addressPlace(base))
+  const elements = base.elements.map((element, _, all) => {
+    // An address nobody has moved goes where it would have started, so a square corner is never cut off by a circle.
+    if (start && all.length === 1 && (isRound(base) || isRound(next)) && start.every(([key, value]) => element[key as keyof DesignElement] === value)) {
+      return { ...element, ...addressPlace(next) }
+    }
+    return {
+      ...element, x: place(element.x, sx), y: place(element.y, sy),
+      w: scale(element.w, element.type === 'qr' ? Math.min(sx, sy) : sx, MIN_ELEMENT_INCHES),
+      ...('h' in element ? { h: scale(element.h, sy, MIN_ELEMENT_INCHES) } : {}),
+    }
+  })
   if (!elements.length) {
-    const inset = round(Math.min(0.1, height / 10, width / 10))
-    elements.push({ id: newEntryId(), type: 'text', x: inset, y: inset, w: round(width - 2 * inset), text: '', size: 11, align: 'left' })
+    elements.push({ id: newEntryId(), type: 'text', text: '', ...addressPlace(next) })
   }
-  return { ...blankDesign(width, height), returnSheet, elements }
+  return { ...next, elements }
 }
