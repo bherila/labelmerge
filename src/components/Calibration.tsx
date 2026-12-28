@@ -4,7 +4,7 @@ import { downloadPdf, downloadZpl, readStored } from '../lib/browser'
 import { type Profiles, type Stock, readProfiles, stockKey, validOffset } from '../lib/calibration'
 import { renderPdf } from '../lib/renderPdf'
 import { zplPng } from '../lib/renderZpl'
-import { sheetName } from '../lib/sheets'
+import { sheetFor, sheetName } from '../lib/sheets'
 import { calibrationZpl } from '../lib/zpl'
 import { button, dangerButton, field, primaryButton } from './ui'
 
@@ -50,7 +50,7 @@ export function CalibrationPanel({ calibration, uploaded = false }: { calibratio
             </select>
           </label>
           {'sheet' in stock
-            ? <p>Print the calibration sheet at 100% on plain paper. Hold it over the label stock and compare the red crosses with the label corners.</p>
+            ? <p>Print the calibration sheet at 100% on plain paper. Hold it over the label stock and compare the {sheetFor(stock.sheet).shape ? 'circles with the label edges' : 'red crosses with the label corners'}.</p>
             : <ThermalTarget calibration={calibration} stock={stock} />}
           <ProfileForm key={JSON.stringify([calibration.key, current])} calibration={calibration} />
           {temporary && <p role="status">Browser storage is unavailable. This change lasts only while this page stays open.</p>}

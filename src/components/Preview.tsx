@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { PREVIEW_FONT_FAMILY, measureInBrowser } from '../lib/browser'
 import { type Job, pagesOf, placeLabel } from '../lib/layout'
 import { useDensity } from '../lib/printer'
-import { PAGE_HEIGHT_INCHES, PAGE_WIDTH_INCHES, labelsPerPage } from '../lib/sheets'
+import { type SheetSpec, labelsPerPage } from '../lib/sheets'
 import { addressZpl } from '../lib/zpl'
 import { ZplCanvas } from './ZplCanvas'
 
@@ -63,7 +63,7 @@ function ThermalPreview({ job }: { job: Job }) {
 
 function SheetPreview({ job }: { job: Job }) {
   const [ref, width] = useWidth<HTMLDivElement>()
-  const scale = width > 0 ? Math.min(1, width / (PAGE_WIDTH_INCHES * PX)) : 0.5
+  const scale = width > 0 ? Math.min(1, width / (job.spec.pageWidth * PX)) : 0.5
   const pages = useMemo(() => pagesOf(job), [job])
   const perPage = labelsPerPage(job.spec)
   const shown = pages.slice(0, MAX_PREVIEW_PAGES)
@@ -75,7 +75,7 @@ function SheetPreview({ job }: { job: Job }) {
       )}
       {shown.map((page, pageIndex) => (
         <figure key={pageIndex} className="mb-6">
-          <ScaledPage scale={scale}>
+          <ScaledPage scale={scale} spec={job.spec}>
             <SheetOutlines job={job} />
             {page.map((lines, index) => {
               if (!lines || lines.length === 0) {
@@ -115,10 +115,13 @@ function SheetPreview({ job }: { job: Job }) {
   )
 }
 
-function ScaledPage({ scale, children }: { scale: number, children: React.ReactNode }) {
+function ScaledPage({ scale, spec, children }: { scale: number, spec: SheetSpec, children: React.ReactNode }) {
+  const width = spec.pageWidth * PX
+  const height = spec.pageHeight * PX
+
   return (
-    <div className="mx-auto overflow-hidden rounded-sm shadow-md ring-1 ring-slate-300 dark:ring-slate-700" style={{ width: PAGE_WIDTH_INCHES * PX * scale, height: PAGE_HEIGHT_INCHES * PX * scale }}>
-      <div className="relative origin-top-left bg-white" style={{ width: PAGE_WIDTH_INCHES * PX, height: PAGE_HEIGHT_INCHES * PX, transform: `scale(${scale})` }}>
+    <div className="mx-auto overflow-hidden rounded-sm shadow-md ring-1 ring-slate-300 dark:ring-slate-700" style={{ width: width * scale, height: height * scale }}>
+      <div className="relative origin-top-left bg-white" style={{ width, height, transform: `scale(${scale})` }}>
         {children}
       </div>
     </div>
@@ -133,7 +136,7 @@ function SheetOutlines({ job }: { job: Job }) {
       cells.push(
         <div
           key={`${row}-${column}`}
-          className="absolute rounded-md border border-dashed border-slate-300"
+          className={`absolute border border-dashed border-slate-300 ${spec.shape ? 'rounded-full' : 'rounded-md'}`}
           style={{ left: (spec.leftMargin + column * spec.hPitch) * PX, top: (spec.topMargin + row * spec.vPitch) * PX, width: spec.labelWidth * PX, height: spec.labelHeight * PX }}
         />,
       )
@@ -146,7 +149,7 @@ function SheetOutlines({ job }: { job: Job }) {
 function EmptyPage({ scale, job }: { scale: number, job: Job }) {
   return (
     <figure>
-      <ScaledPage scale={scale}>
+      <ScaledPage scale={scale} spec={job.spec}>
         <SheetOutlines job={job} />
       </ScaledPage>
       <figcaption className="mt-1 text-center text-xs text-slate-500 dark:text-slate-400">Paste addresses to see them here.</figcaption>

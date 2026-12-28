@@ -1,6 +1,6 @@
 import type { Offset } from './calibration'
 import type { Density } from './density'
-import { type Design, type DesignElement, type TextElement, MIN_TEXT_SIZE, designSize } from './design'
+import { type Design, type DesignElement, type TextElement, MIN_TEXT_SIZE, designSize, isRound } from './design'
 import { type Job, type Measure, placeLabel } from './layout'
 import type { Label } from './parser'
 
@@ -112,7 +112,7 @@ export function addressZpl(lines: Label, job: Job, density: Density, measure: Me
     if (line.text === '') {
       continue
     }
-    cut ||= fontMeasure(line.text, line.size, true) > placed.innerWidthPoints + 0.01 || line.top + placed.lineHeight > placed.height + 0.001
+    cut ||= fontMeasure(line.text, line.size, true) > line.roomPoints + 0.01 || line.top + placed.lineHeight > placed.height + 0.001
     const size = dots(line.size / 72, density)
     const x = dots(line.left, density)
     const y = dots(line.top + (placed.lineHeight - line.size / 72) / 2, density)
@@ -230,6 +230,11 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
   const bounds = new Map<string, Rect>()
   const problems: DesignZpl['problems'] = []
 
+  const radius = isRound(design) ? labelDots(page.width, density) / 2 : null
+  /** Whether a rectangle in dots, inside the square around a round label, is also inside the circle. */
+  const inCircle = (x: number, y: number, w: number, h: number) => radius === null
+    || Math.hypot(Math.max(Math.abs(x - radius), Math.abs(x + w - radius)), Math.max(Math.abs(y - radius), Math.abs(y + h - radius))) <= radius + 0.007 * inch
+
   /** `^FO` for a rectangle given in dots on the label as read. */
   const place = (x: number, y: number, h: number) => design.landscape
     ? origin(Math.max(0, feedWidth - y - h), x)
@@ -253,10 +258,16 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
           const size = dots(points / 72, density)
           const step = Math.round(size * TEXT_LINE_HEIGHT)
           const lines = wrapText(element.text, points, element.w * 72, fontMeasure)
-          return { size, step, lines, height: step * (lines.length - 1) + size }
+          return { points, size, step, lines, height: step * (lines.length - 1) + size }
         }
+        const fits = ({ points, size, step, lines, height }: ReturnType<typeof layout>) => y + height <= labelDots(page.height, density)
+          && lines.every((line, index) => {
+            const width = (fontMeasure(line, points, true) / 72) * inch
+            const left = element.align === 'left' ? x : element.align === 'center' ? x + (w - width) / 2 : x + w - width
+            return line === '' || inCircle(left, y + index * step, width, size)
+          })
         let fitted = layout(element.size)
-        if (design.returnSheet && y + fitted.height > labelDots(page.height, density)) {
+        if (design.returnSheet && !fits(fitted)) {
           // Find the largest half-point size that fits, including rounding to printer dots.
           let low = MIN_TEXT_SIZE * 2
           let high = Math.floor(element.size * 2)
@@ -264,13 +275,16 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
           while (low <= high) {
             const mid = Math.floor((low + high) / 2)
             const candidate = layout(mid / 2)
-            if (y + candidate.height <= labelDots(page.height, density)) {
+            if (fits(candidate)) {
               fitted = candidate
               low = mid + 1
             } else high = mid - 1
           }
         }
         const { size, step, lines } = fitted
+        if (radius !== null && !fits(fitted)) {
+          problem('Part of this is outside the round label.')
+        }
         lines.forEach((line, index) => {
           if (line !== '') {
             textLine(line, x, y + index * step, w, size, element.align)
@@ -345,6 +359,10 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
     const inches = { x: rect.x / inch, y: rect.y / inch, w: rect.w / inch, h: rect.h / inch }
     bounds.set(element.id, inches)
     // Half a point of slack for rounding to dots.
+    // Text is checked line by line above. A box may run past the circle on purpose: it is cut off there.
+    if ((element.type === 'barcode' || element.type === 'qr') && !inCircle(rect.x, rect.y, rect.w, rect.h)) {
+      problems.push({ id: element.id, message: 'Part of this is outside the round label.' })
+    }
     if (inches.x + inches.w > page.width + 0.007 || inches.y + inches.h > page.height + 0.007) {
       problems.push({ id: element.id, message: 'Part of this runs off the label.' })
     }

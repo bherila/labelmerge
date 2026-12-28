@@ -1,12 +1,17 @@
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, type PDFPage, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 import { describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SETTINGS, buildJob } from '../src/lib/layout'
 import { type LoadUnicodeFont, calibrationPdf, imagePdf, labelsPdf } from '../src/lib/pdf'
-import { SHEETS } from '../src/lib/sheets'
+import { SHEETS, isA4 } from '../src/lib/sheets'
+
+function commands(page: PDFPage): string {
+  const contents = page.node.Contents() as PDFArray
+  return contents.asArray().map((_, i) => new TextDecoder().decode(decodePDFRawStream(contents.lookup(i, PDFRawStream)).decode())).join('\n')
+}
 
 describe('labelsPdf', () => {
   it('reports a line that cannot fit inside the extra horizontal margin at the font floor', async () => {
@@ -21,8 +26,26 @@ describe('labelsPdf', () => {
       const pdf = await PDFDocument.load(bytes)
       expect(pdf.getPageCount()).toBe(job.pageCount)
       expect(pdf.getPage(0).getSize()).toEqual({ width: job.spec.pageWidth * 72, height: job.spec.pageHeight * 72 })
-      expect(job.spec.thermal || (job.spec.pageWidth === 8.5 && job.spec.pageHeight === 11)).toBe(true)
+      expect(job.spec.thermal || isA4(job.spec) || (job.spec.pageWidth === 8.5 && job.spec.pageHeight === 11)).toBe(true)
     }
+  })
+
+  it('makes a true A4 page with text in the last label, measured in mm', async () => {
+    const job = buildJob('Example', { ...DEFAULT_SETTINGS, sheet: 'L7160', skip: 20 })
+    const page = (await PDFDocument.load((await labelsPdf(job)).bytes)).getPage(0)
+    expect(page.getWidth()).toBeCloseTo(595.2756, 3)
+    expect(page.getHeight()).toBeCloseTo(841.8898, 3)
+    const [, x, y] = /1 0 0 1 ([\d.]+) ([\d.]+) Tm/.exec(commands(page))!.map(Number)
+    // The label starts 139.25 mm across and 243.75 mm down; text is inset by 0.08 in (2.03 mm).
+    expect(x! * 25.4 / 72).toBeCloseTo(141.3, 1)
+    const baseline = 297 - y! * 25.4 / 72
+    expect(baseline).toBeGreaterThan(245.8)
+    expect(baseline).toBeLessThan(250.9)
+  })
+
+  it('refuses text too wide for a round label', async () => {
+    const job = buildJob('W'.repeat(60), { ...DEFAULT_SETTINGS, sheet: '6450' })
+    await expect(labelsPdf(job)).rejects.toThrow(/Label 1 is too wide/)
   })
 
   it('replaces characters the standard font cannot show and reports the labels', async () => {
@@ -81,6 +104,16 @@ describe('calibrationPdf', () => {
   it('is a single letter page', async () => {
     const pdf = await PDFDocument.load(await calibrationPdf('5160', SHEETS['5160']!))
     expect(pdf.getPageCount()).toBe(1)
+    expect(commands(pdf.getPage(0))).not.toMatch(/ c$/m)
+  })
+
+  it('outlines and clips each round label, on the paper it is for', async () => {
+    const page = (await PDFDocument.load(await calibrationPdf('L3415', SHEETS.L3415!))).getPage(0)
+    expect(page.getSize().width).toBeCloseTo(595.2756, 3)
+    const drawn = commands(page)
+    expect(drawn.match(/^W$/gm)).toHaveLength(24)
+    // Four curves to clip the grid lines and four for the outline.
+    expect(drawn.match(/ c$/gm)).toHaveLength(24 * 8)
   })
 })
 

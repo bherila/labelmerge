@@ -1,6 +1,6 @@
 import { useRef } from 'react'
 
-import { type Design, type DesignElement, MIN_CODE_INCHES, MIN_ELEMENT_INCHES, clamp, designSize, round } from '../lib/design'
+import { type Design, type DesignElement, MIN_CODE_INCHES, MIN_ELEMENT_INCHES, clamp, designSize, isRound, round } from '../lib/design'
 import type { Density } from '../lib/density'
 import type { Rect } from '../lib/zpl'
 import { useWidth } from './Preview'
@@ -120,6 +120,7 @@ export function LabelCanvas({ design, zpl, bounds, density, selected, onSelect, 
         onPointerDown={() => onSelect(null)}
       >
         <ZplCanvas zpl={zpl} density={density} landscape={design.landscape} label="Preview of the label" />
+        {isRound(design) && <div aria-hidden data-circle className="pointer-events-none absolute inset-0 rounded-full border border-dashed border-slate-500 shadow-[0_0_0_9999px_rgb(148_163_184/0.6)]" />}
         {frames.map(({ element, rect }) => {
           const w = Math.max(MIN_HIT_PX, rect.w * scale)
           const h = Math.max(MIN_HIT_PX, rect.h * scale)
