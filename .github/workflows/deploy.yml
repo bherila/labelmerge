@@ -39,6 +39,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build and verify the production Worker
         env:
+          TOOLBOX_URL: ${{ vars.TOOLBOX_URL }}
           OAUTH_KV_ID: ${{ vars.OAUTH_KV_ID }}
         run: pnpm run build:deploy
       - name: Apply D1 migrations

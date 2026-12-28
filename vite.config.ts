@@ -11,7 +11,14 @@ function localAppUrl(mode: string) {
   return (file && parseEnv(readFileSync(file, 'utf8')).APP_URL) || 'http://localhost:5173'
 }
 
+// The public directory is independent of the provider's account switcher.
+const toolbox = process.env.TOOLBOX_URL ? new URL(process.env.TOOLBOX_URL) : null
+if (toolbox && (toolbox.protocol !== 'https:' || toolbox.username || toolbox.password)) {
+  throw new Error('TOOLBOX_URL must be a public HTTPS link without credentials.')
+}
+
 export default defineConfig(({ command, mode }) => ({
+  define: { __TOOLBOX_URL__: JSON.stringify(toolbox?.href ?? '') },
   plugins: [
     react(),
     tailwindcss(),
