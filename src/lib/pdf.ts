@@ -1,3 +1,4 @@
+import { type ReturnSheet, returnSpec, validSheetCount } from './returnSheet'
 import { PDFDocument, type PDFFont, type PDFPage, StandardFonts, clip, concatTransformationMatrix, endPath, rectangle, rgb } from 'pdf-lib'
 
 import type { Offset } from './calibration'
@@ -183,7 +184,7 @@ export async function labelsPdf(job: Job, loadUnicodeFont?: LoadUnicodeFont, let
         if (line.text === '') {
           continue
         }
-        if (job.settings.horizontalMargin > 0 && measure(line.text, line.size, line.bold) > placed.innerWidthPoints + 0.001) {
+        if (measure(line.text, line.size, line.bold) > placed.innerWidthPoints + 0.001) {
           const number = pageIndex * perPage + index - skip + 1
           throw new Error(`Label ${number} is too wide. Reduce the horizontal margin or shorten the line.`)
         }
@@ -212,10 +213,33 @@ export async function imagePdf(pngs: Uint8Array[], width: number, height: number
   return pdf.save()
 }
 
+/** Embed the design once and place it at the exact stock dimensions on every sheet. */
+export async function repeatPdf(png: Uint8Array, sheet: ReturnSheet, count: number, offset?: Offset): Promise<Uint8Array> {
+  if (!validSheetCount(count)) throw new Error('Invalid sheet count.')
+  const spec = returnSpec(sheet)
+  const pdf = await newDocument('Return address labels')
+  const image = await pdf.embedPng(png)
+  for (let i = 0; i < count; i++) {
+    const page = pdf.addPage([spec.pageWidth * POINTS, spec.pageHeight * POINTS])
+    applyOffset(page, offset)
+    for (let row = 0; row < spec.rows; row++) {
+      for (let col = 0; col < spec.columns; col++) {
+        page.drawImage(image, {
+          x: (spec.leftMargin + col * spec.hPitch) * POINTS,
+          y: (spec.pageHeight - spec.topMargin - row * spec.vPitch - spec.labelHeight) * POINTS,
+          width: spec.labelWidth * POINTS,
+          height: spec.labelHeight * POINTS,
+        })
+      }
+    }
+  }
+  return pdf.save()
+}
+
 function line(page: PDFPage, x1: number, y1: number, x2: number, y2: number, thickness: number, gray: number): void {
   page.drawLine({
-    start: { x: x1 * POINTS, y: PAGE_HEIGHT - y1 * POINTS },
-    end: { x: x2 * POINTS, y: PAGE_HEIGHT - y2 * POINTS },
+    start: { x: x1 * POINTS, y: page.getHeight() - y1 * POINTS },
+    end: { x: x2 * POINTS, y: page.getHeight() - y2 * POINTS },
     thickness: thickness * POINTS,
     color: rgb(gray, gray, gray),
   })
@@ -227,15 +251,15 @@ function line(page: PDFPage, x1: number, y1: number, x2: number, y2: number, thi
  * alignment before printing labels.
  */
 export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offset?: Offset): Promise<Uint8Array> {
-  const pdf = await newDocument(`Avery ${sheetNumber} calibration`)
-  const page = pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT])
+  const pdf = await newDocument(`${sheetName(sheetNumber)} calibration`)
+  const page = pdf.addPage([spec.pageWidth * POINTS, spec.pageHeight * POINTS])
 
   applyOffset(page, offset)
-  for (let x = 0; x <= PAGE_WIDTH_INCHES; x += 0.25) {
-    line(page, x, 0, x, PAGE_HEIGHT_INCHES, 0.001, 0.9)
+  for (let x = 0; x <= spec.pageWidth; x += 0.25) {
+    line(page, x, 0, x, spec.pageHeight, 0.001, 0.9)
   }
-  for (let y = 0; y <= PAGE_HEIGHT_INCHES; y += 0.25) {
-    line(page, 0, y, PAGE_WIDTH_INCHES, y, 0.001, 0.9)
+  for (let y = 0; y <= spec.pageHeight; y += 0.25) {
+    line(page, 0, y, spec.pageWidth, y, 0.001, 0.9)
   }
 
   for (let row = 0; row < spec.rows; row += 1) {
@@ -252,7 +276,7 @@ export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offse
 
       page.drawRectangle({
         x: x * POINTS,
-        y: PAGE_HEIGHT - (y + spec.labelHeight) * POINTS,
+        y: page.getHeight() - (y + spec.labelHeight) * POINTS,
         width: spec.labelWidth * POINTS,
         height: spec.labelHeight * POINTS,
         borderColor: rgb(0.47, 0.47, 0.47),
@@ -260,8 +284,8 @@ export async function calibrationPdf(sheetNumber: string, spec: SheetSpec, offse
       })
 
       const red = { thickness: 0.006 * POINTS, color: rgb(0.7, 0, 0) }
-      page.drawLine({ start: { x: (x - 0.08) * POINTS, y: PAGE_HEIGHT - y * POINTS }, end: { x: (x + 0.08) * POINTS, y: PAGE_HEIGHT - y * POINTS }, ...red })
-      page.drawLine({ start: { x: x * POINTS, y: PAGE_HEIGHT - (y - 0.08) * POINTS }, end: { x: x * POINTS, y: PAGE_HEIGHT - (y + 0.08) * POINTS }, ...red })
+      page.drawLine({ start: { x: (x - 0.08) * POINTS, y: page.getHeight() - y * POINTS }, end: { x: (x + 0.08) * POINTS, y: page.getHeight() - y * POINTS }, ...red })
+      page.drawLine({ start: { x: x * POINTS, y: page.getHeight() - (y - 0.08) * POINTS }, end: { x: x * POINTS, y: page.getHeight() - (y + 0.08) * POINTS }, ...red })
     }
   }
 

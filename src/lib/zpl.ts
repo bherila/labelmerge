@@ -1,6 +1,6 @@
 import type { Offset } from './calibration'
 import type { Density } from './density'
-import { type Design, type DesignElement, type TextElement, designSize } from './design'
+import { type Design, type DesignElement, type TextElement, MIN_TEXT_SIZE, designSize } from './design'
 import { type Job, type Measure, placeLabel } from './layout'
 import type { Label } from './parser'
 
@@ -249,9 +249,28 @@ export function designZpl(design: Design, density: Density, measure: Measure, qu
 
     switch (element.type) {
       case 'text': {
-        const size = dots(element.size / 72, density)
-        const step = Math.round(size * TEXT_LINE_HEIGHT)
-        const lines = wrapText(element.text, element.size, element.w * 72, fontMeasure)
+        const layout = (points: number) => {
+          const size = dots(points / 72, density)
+          const step = Math.round(size * TEXT_LINE_HEIGHT)
+          const lines = wrapText(element.text, points, element.w * 72, fontMeasure)
+          return { size, step, lines, height: step * (lines.length - 1) + size }
+        }
+        let fitted = layout(element.size)
+        if (design.returnSheet && y + fitted.height > labelDots(page.height, density)) {
+          // Find the largest half-point size that fits, including rounding to printer dots.
+          let low = MIN_TEXT_SIZE * 2
+          let high = Math.floor(element.size * 2)
+          fitted = layout(MIN_TEXT_SIZE)
+          while (low <= high) {
+            const mid = Math.floor((low + high) / 2)
+            const candidate = layout(mid / 2)
+            if (y + candidate.height <= labelDots(page.height, density)) {
+              fitted = candidate
+              low = mid + 1
+            } else high = mid - 1
+          }
+        }
+        const { size, step, lines } = fitted
         lines.forEach((line, index) => {
           if (line !== '') {
             textLine(line, x, y + index * step, w, size, element.align)

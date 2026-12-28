@@ -1,10 +1,12 @@
 import type { Offset } from './calibration'
+import type { ReturnSheet } from './returnSheet'
 import type { Job } from './layout'
 import type { LabelsPdf } from './pdf'
 
 export type PdfRequest = { offset?: Offset } & (
   | { type: 'labels', job: Job, letterProof?: boolean }
-  | { type: 'calibration', sheet: string }
+  | { type: 'calibration', sheet: ReturnSheet }
+  | { type: 'repeat', sheet: ReturnSheet, count: number, png: Uint8Array }
   /** Labels already drawn, one PNG each; width and height are the label's, in inches. */
   | { type: 'image', pngs: Uint8Array[], width: number, height: number, letterProof?: boolean }
 )

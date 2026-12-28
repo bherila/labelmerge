@@ -8,7 +8,8 @@ import { NumberField } from './NumberField'
 import { field } from './ui'
 
 /** What can be changed about the selected element. */
-export function ElementFields({ element, textRef, onChange, onSettle }: {
+export function ElementFields({ element, textRef, onChange, onSettle, hideText = false }: {
+  hideText?: boolean
   element: DesignElement
   textRef: Ref<HTMLTextAreaElement>
   onChange: (patch: Partial<DesignElement>, group: string) => void
@@ -25,7 +26,7 @@ export function ElementFields({ element, textRef, onChange, onSettle }: {
 
   return (
     <div className="mt-3 grid grid-cols-2 gap-3" onBlur={onSettle}>
-      {element.type !== 'box' && (
+      {!hideText && element.type !== 'box' && (
         <label className="col-span-2 text-sm">
           {element.type === 'text' ? 'Text' : element.type === 'qr' ? 'QR code holds' : 'Barcode holds'}
           <textarea

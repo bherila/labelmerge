@@ -1,6 +1,7 @@
 import type { ListSettings } from '../lib/entries'
 import { type LabelSettings, MAX_HORIZONTAL_MARGIN, MAX_LABELS, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE, maxFontSize } from '../lib/layout'
-import { SHEETS, describeSheet, labelsPerPage, sheetFor } from '../lib/sheets'
+import { labelsPerPage, sheetFor } from '../lib/sheets'
+import { SheetPicker } from './SheetPicker'
 import { NumberField } from './NumberField'
 import { DensityField } from './Thermal'
 import { field } from './ui'
@@ -21,19 +22,11 @@ export function LayoutFields({ settings, onSaved, onPerPrint, onParserMode, read
 }) {
   const spec = sheetFor(settings.sheet)
   const perPage = labelsPerPage(spec)
-  const options = (thermal: boolean) => Object.entries(SHEETS).filter(([, option]) => option.thermal === thermal)
-    .map(([sheet]) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)
   const hint = 'mt-1 block text-xs text-slate-600 dark:text-slate-400'
 
   return (
     <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
-      <label className="text-sm sm:col-span-2">
-        Labels
-        <select className={field} disabled={readOnly} value={settings.sheet} onChange={(event) => onSaved({ sheet: event.target.value })}>
-          <optgroup label="Avery sheets">{options(false)}</optgroup>
-          <optgroup label="Thermal label printer">{options(true)}</optgroup>
-        </select>
-      </label>
+      <SheetPicker thermal disabled={readOnly} value={settings.sheet} onChange={(sheet) => onSaved({ sheet })} />
       {spec.thermal && <DensityField className="text-sm sm:col-span-2" />}
       {onParserMode && (
         <label className="text-sm">

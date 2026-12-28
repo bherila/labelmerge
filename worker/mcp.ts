@@ -8,7 +8,7 @@ import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, cleanLines, newEntryId }
 import { MAX_FONT_SIZE, MAX_THERMAL_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../src/lib/layout'
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
-import { SHEETS, labelsPerPage } from '../src/lib/sheets'
+import { AVERY, SHEETS, labelsPerPage } from '../src/lib/sheets'
 import { type Env, invitationConfig } from './env'
 import { BadRequest } from './http'
 import { pendingAddresses, revokeUnshared } from './invitations'
@@ -163,8 +163,15 @@ export const TOOLS = [
     scope: 'lists:read',
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
-    run: async () => ({
-      sheets: Object.entries(SHEETS).map(([sheet, spec]) => ({ sheet, thermal: spec.thermal, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec) })),
+    run: async (_, { origin }) => ({
+      sheets: Object.entries(SHEETS).map(([sheet, spec]) => {
+        const family = AVERY.find((item) => item.spec === spec)
+        return {
+          sheet, thermal: spec.thermal, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec),
+          columns: spec.columns, rows: spec.rows,
+          ...(family && { template: family.products[0], purpose: family.purpose, designerUrl: new URL(`/labels/new?mode=return&sheet=${sheet}`, origin).href }),
+        }
+      }),
     }),
   }),
   tool({

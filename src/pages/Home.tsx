@@ -62,6 +62,7 @@ export function Home() {
               </p>
               <div className="mt-6 flex flex-wrap gap-2">
                 <Link to="/quick" className={primaryButton}>Make address labels</Link>
+                <Link to="/labels/new?mode=return" className={button}>Return address labels</Link>
                 <Link to="/labels/new" className={button}>Design a single label</Link>
               </div>
             </div>

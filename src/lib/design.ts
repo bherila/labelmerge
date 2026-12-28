@@ -1,4 +1,5 @@
 import { newEntryId } from './entries'
+import { type ReturnSheet, parseSheet, returnSpec } from './returnSheet'
 
 /**
  * One label drawn in the editor: the stock it is for and the things on it. Measurements are in
@@ -8,6 +9,7 @@ import { newEntryId } from './entries'
  */
 export interface Design {
   v: 1
+  returnSheet?: ReturnSheet
   /** The label as it leaves the printer. `landscape` turns the design a quarter turn on it. */
   width: number
   height: number
@@ -137,7 +139,15 @@ export function parseDesign(value: unknown): Design | null {
     return null
   }
 
-  return { v: 1, width: round(input.width), height: round(input.height), landscape: input.landscape, elements }
+  const design: Design = { v: 1, width: round(input.width), height: round(input.height), landscape: input.landscape, elements }
+  if (input.returnSheet !== undefined) {
+    const sheet = parseSheet(input.returnSheet)
+    if (!sheet || design.landscape) return null
+    const spec = returnSpec(sheet)
+    if (design.width !== round(spec.labelWidth) || design.height !== round(spec.labelHeight)) return null
+    design.returnSheet = sheet
+  }
+  return design
 }
 
 export function blankDesign(width = 4, height = 6, landscape = false): Design {
@@ -192,4 +202,25 @@ export function addressDesign(base: Design): Design {
       { id: newEntryId(), type: 'text', x: MARGIN, y: round(height / 3), w, text: 'Jane Doe\n123 Main St\nSpringfield, IL 62701', size, align: 'left' },
     ],
   }
+}
+
+/** Keep the artwork in the same relative position when switching sheets. */
+export function onSheet(base: Design, returnSheet: ReturnSheet): Design {
+  const spec = returnSpec(returnSheet)
+  const width = round(spec.labelWidth)
+  const height = round(spec.labelHeight)
+  const from = designSize(base)
+  const sx = width / from.width
+  const sy = height / from.height
+  const scale = (n: number, factor: number, min = 0) => round(clamp(n * factor, min, MAX_LABEL_HEIGHT))
+  const elements = base.elements.map((element) => ({
+    ...element, x: scale(element.x, sx), y: scale(element.y, sy),
+    w: scale(element.w, element.type === 'qr' ? Math.min(sx, sy) : sx, MIN_ELEMENT_INCHES),
+    ...('h' in element ? { h: scale(element.h, sy, MIN_ELEMENT_INCHES) } : {}),
+  }))
+  if (!elements.length) {
+    const inset = round(Math.min(0.1, height / 10, width / 10))
+    elements.push({ id: newEntryId(), type: 'text', x: inset, y: inset, w: round(width - 2 * inset), text: '', size: 11, align: 'left' })
+  }
+  return { ...blankDesign(width, height), returnSheet, elements }
 }

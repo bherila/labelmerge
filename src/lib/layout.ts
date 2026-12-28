@@ -117,12 +117,13 @@ export function buildJobFromLabels(parsed: Label[], settingsInput: LabelSettings
     return empty(`Label ${tooLong + 1} has ${parsed[tooLong]?.length ?? 0} lines; a label can have at most ${MAX_LINES_PER_LABEL}.`)
   }
 
-  if (settings.verticalMargin > 0) {
-    const height = spec.labelHeight - 2 * (LABEL_PADDING_INCHES + settings.verticalMargin)
-    const overflow = parsed.findIndex((label) => label.length * lineHeightInches(FLOOR_FONT_SIZE) > height + 1e-9)
-    if (overflow !== -1) {
-      return empty(`Label ${overflow + 1} is too tall. Reduce the vertical margin or use fewer lines.`)
-    }
+  if (spec.labelWidth <= 2 * (LABEL_PADDING_INCHES + settings.horizontalMargin)) {
+    return empty('Reduce the horizontal margin to leave space for text.')
+  }
+  const height = spec.labelHeight - 2 * (LABEL_PADDING_INCHES + settings.verticalMargin)
+  const overflow = parsed.findIndex((label) => label.length * lineHeightInches(FLOOR_FONT_SIZE) > height + 1e-9)
+  if (overflow !== -1) {
+    return empty(`Label ${overflow + 1} is too tall. Reduce the vertical margin or use fewer lines.`)
   }
 
   const labelCount = parsed.length + settings.copies - 1
@@ -202,7 +203,7 @@ export function placeLabel(lines: Label, slot: number, job: Job, measure: Measur
   }
 
   // A reduced height can require a smaller block even when each line fits horizontally.
-  while (settings.verticalMargin > 0 && size > FLOOR_FONT_SIZE && lines.length * lineHeightInches(size) > innerHeight) {
+  while (size > FLOOR_FONT_SIZE && lines.length * lineHeightInches(size) > innerHeight) {
     size -= 0.5
   }
   const lineHeight = lineHeightInches(size)
