@@ -46,3 +46,26 @@ it('places every copy on each calibrated custom page at actual size, including t
   const target = await PDFDocument.load(await calibrationPdf(sheetKey(stock), returnSpec(stock)))
   expect(target.getPage(0).getSize()).toEqual(pdf.getPage(0).getSize())
 })
+
+it('leaves the used labels of the first sheet empty and fills every later sheet', async () => {
+  const placed = async (...args: Parameters<typeof repeatPdf>) => (await PDFDocument.load(await repeatPdf(...args))).getPages().map((page) => {
+    const commands = new TextDecoder().decode(decodePDFRawStream((page.node.Contents() as PDFArray).lookup(0, PDFRawStream)).decode())
+    return [...commands.matchAll(/^q\n1 0 0 1 (\S+) (\S+) cm$/gm)].map(([, x, y]) => [Number(x), Number(y)])
+  })
+  // Left to right, then down: two columns 3" apart, three rows 1.25" apart.
+  const full = [[18, 198], [234, 198], [18, 108], [234, 108], [18, 18], [234, 18]]
+  expect(await placed(png, stock, 2)).toEqual([full, full])
+  expect(await placed(png, stock, 2, undefined, 0)).toEqual([full, full])
+  expect(await placed(png, stock, 2, undefined, 3)).toEqual([[[234, 108], [18, 18], [234, 18]], full])
+  expect(await placed(png, stock, 1, undefined, 5)).toEqual([[[234, 18]]])
+  // A calibrated page is shifted as a whole, before any label is placed.
+  expect(await placed(png, stock, 2, { x: 2.54, y: 0 }, 3)).toEqual([full.slice(3), full])
+  const avery = await placed(png, '5167', 2, undefined, 79)
+  expect(avery.map((page) => page.length)).toEqual([1, 80])
+  expect(avery[0]![0]).toEqual(avery[1]![79])
+
+  for (const skip of [-1, 6, 1.5, NaN, Infinity]) await expect(repeatPdf(png, stock, 2, undefined, skip)).rejects.toThrow('skip')
+  await expect(repeatPdf(png, '5167', 1, undefined, 80)).rejects.toThrow('skip')
+  await expect(repeatPdf(png, '5165', 1, undefined, 1)).rejects.toThrow('skip')
+  expect((await placed(png, '5165', 1, undefined, 0))[0]).toHaveLength(1)
+})
