@@ -1581,6 +1581,9 @@ describe('saved labels', () => {
     const { label } = await response.json() as { label: { id: string } }
     expect(await (await call(`/api/labels/${label.id}`, { cookie })).json()).toMatchObject({ label: { design } })
     expect((await saveLabel(cookie, { design: { ...design, returnSheet: '5167' } })).status).toBe(422)
+    for (const [returnSheet, width, height] of [['L7160', 2.5, 1.5], ['L7651', 1.5, 0.833]] as const) {
+      expect((await saveLabel(cookie, { design: { ...design, width, height, returnSheet } })).status, returnSheet).toBe(201)
+    }
   })
 
   it('saves, lists, changes and deletes a label', async () => {
@@ -1886,6 +1889,7 @@ describe('agent access (OAuth and MCP)', () => {
       sheet: '8167', template: '5167', purpose: 'Return address', columns: 4, rows: 20, perPage: 80,
       designerUrl: expect.stringContaining('/labels/new?mode=return&sheet=8167'),
     }))
+    expect(catalog.structuredContent!.sheets).toContainEqual(expect.objectContaining({ sheet: 'L7160', paper: 'A4', size: '63.5 × 38.1 mm', perPage: 21 }))
     const quick = await tool(accessToken, 'labels_quick_link', { addresses: [{ lines: ['Example'] }], settings: { sheet: '8167', skip: 79 } })
     expect(quick.isError).not.toBe(true)
   })

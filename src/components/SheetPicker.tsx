@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 
-import { SHEETS, findTemplates, type SheetSpec, describeSheet, labelsPerPage } from '../lib/sheets'
+import { SHEETS, findTemplates, type SheetSpec, describeSheet, isA4, labelsPerPage } from '../lib/sheets'
 import { field } from './ui'
 
 export function SheetDiagram({ spec }: { spec: SheetSpec }) {
@@ -22,7 +22,7 @@ export function SheetPicker({ value, onChange, disabled, thermal = false }: {
   const details = useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
   const matches = open ? findTemplates(search) : []
-  const options = (roll: boolean) => Object.entries(SHEETS).filter(([, option]) => option.thermal === roll)
+  const options = (belongs: (spec: SheetSpec) => boolean) => Object.entries(SHEETS).filter(([, option]) => belongs(option))
     .map(([sheet]) => <option key={sheet} value={sheet}>{describeSheet(sheet)}</option>)
 
   return (
@@ -31,14 +31,15 @@ export function SheetPicker({ value, onChange, disabled, thermal = false }: {
         Labels
         <select className={field} disabled={disabled} value={value} onChange={(event) => onChange(event.target.value)}>
           {!value && <option value="" disabled>Custom sheet</option>}
-          <optgroup label="Avery sheets">{options(false)}</optgroup>
-          {thermal && <optgroup label="Thermal label printer">{options(true)}</optgroup>}
+          <optgroup label="Avery sheets, US Letter">{options((spec) => !spec.thermal && !isA4(spec))}</optgroup>
+          <optgroup label="Avery sheets, A4 (210 × 297 mm)">{options((spec) => isA4(spec))}</optgroup>
+          {thermal && <optgroup label="Thermal label printer">{options((spec) => spec.thermal)}</optgroup>}
         </select>
       </label>
       {!disabled && (
         <details className="mt-2" ref={details} onToggle={(event) => setOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer text-blue-700 dark:text-blue-400">Find an Avery template</summary>
-          <input className={field} type="search" aria-label="Search templates" placeholder="Product number, size or use, e.g. 8167, 2 × 4, shipping"
+          <input className={field} type="search" aria-label="Search templates" placeholder="Product number, size or use, e.g. 8167, 2 × 4, A4, shipping"
             value={search} onChange={(event) => setSearch(event.target.value)} />
           <div className="mt-2 grid max-h-72 gap-1 overflow-y-auto">
             {matches.length === 0 && <p className="p-2">No matching templates. Try another number or size.</p>}

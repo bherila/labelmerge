@@ -8,7 +8,7 @@ import { MAX_ENTRIES, MAX_LINE_LENGTH, MAX_NAME_LENGTH, cleanLines, newEntryId }
 import { MAX_FONT_SIZE, MAX_THERMAL_FONT_SIZE, MAX_HORIZONTAL_MARGIN, MAX_LINES_PER_LABEL, MAX_VERTICAL_MARGIN, MIN_FONT_SIZE } from '../src/lib/layout'
 import { PARSER_MODES, type ParserMode, parseLabels } from '../src/lib/parser'
 import { quickLinkHash } from '../src/lib/quickLink'
-import { AVERY, SHEETS, labelsPerPage } from '../src/lib/sheets'
+import { AVERY, SHEETS, isA4, labelsPerPage, sheetSize } from '../src/lib/sheets'
 import { type Env, invitationConfig } from './env'
 import { BadRequest } from './http'
 import { pendingAddresses, revokeUnshared } from './invitations'
@@ -92,7 +92,7 @@ const addressSchema = z.object({
   include: z.boolean().optional().describe('Whether it prints; false keeps it in the list unticked. Default true.'),
 })
 const settingsSchema = z.object({
-  sheet: z.enum(Object.keys(SHEETS) as [string, ...string[]]).optional().describe('Avery sheet number, or a thermal label size such as thermal-4x6; see sheets_list.'),
+  sheet: z.enum(Object.keys(SHEETS) as [string, ...string[]]).optional().describe('Avery sheet number, such as 5160 (US Letter) or L7160 (A4), or a thermal label size such as thermal-4x6; see sheets_list.'),
   fontSize: z.number().min(MIN_FONT_SIZE).max(MAX_THERMAL_FONT_SIZE).optional().describe(`Point size, up to ${MAX_FONT_SIZE} on Avery sheets and ${MAX_THERMAL_FONT_SIZE} on thermal labels; text shrinks automatically to fit.`),
   horizontalMargin: z.number().min(0).max(MAX_HORIZONTAL_MARGIN).optional().describe('Extra inches on both the left and right of each label.'),
   verticalMargin: z.number().min(0).max(MAX_VERTICAL_MARGIN).optional().describe('Extra inches on both the top and bottom of each label.'),
@@ -159,7 +159,7 @@ export const TOOLS = [
   tool({
     name: 'sheets_list',
     title: 'Supported label sheets',
-    description: 'The Avery sheets and single thermal labels labelmerge prints on, with label size and labels per page. A thermal label prints from a PDF or, on a Zebra-compatible printer, from a ZPL file the page makes.',
+    description: 'The Avery sheets (US Letter and A4) and single thermal labels labelmerge prints on, with paper, label size and labels per page. Ask which paper the person has when it is not clear. A thermal label prints from a PDF or, on a Zebra-compatible printer, from a ZPL file the page makes.',
     scope: 'lists:read',
     input: {},
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -168,7 +168,7 @@ export const TOOLS = [
         const family = AVERY.find((item) => item.spec === spec)
         return {
           sheet, thermal: spec.thermal, labelWidthInches: spec.labelWidth, labelHeightInches: spec.labelHeight, perPage: labelsPerPage(spec),
-          columns: spec.columns, rows: spec.rows,
+          columns: spec.columns, rows: spec.rows, size: sheetSize(spec), ...(!spec.thermal && { paper: isA4(spec) ? 'A4' : 'US Letter' }),
           ...(family && { template: family.products[0], purpose: family.purpose, designerUrl: new URL(`/labels/new?mode=return&sheet=${sheet}`, origin).href }),
         }
       }),

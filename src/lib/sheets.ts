@@ -1,6 +1,6 @@
 /**
- * Label stock geometry, in inches: Avery sheets, all US Letter (8.5" x 11"), and single thermal
- * labels from a roll, where each label is its own page.
+ * Label stock geometry, in inches: Avery sheets, US Letter (8.5" x 11") or A4 (210 x 297 mm), and
+ * single thermal labels from a roll, where each label is its own page.
  *
  * `topMargin`/`leftMargin` locate the top-left corner of the first label; `hPitch`/`vPitch`
  * are the distances from one label's corner to the next one's, so they include any gutter.
@@ -23,12 +23,26 @@ export interface SheetSpec {
 export const PAGE_WIDTH_INCHES = 8.5
 export const PAGE_HEIGHT_INCHES = 11
 
-function letter(labelWidth: number, labelHeight: number, columns: number, rows: number, hPitch = labelWidth, vPitch = labelHeight): SheetSpec {
-  const pageWidth = PAGE_WIDTH_INCHES
-  const pageHeight = PAGE_HEIGHT_INCHES
+/** A grid centred on its page, in any one unit. */
+function grid(pageWidth: number, pageHeight: number, labelWidth: number, labelHeight: number, columns: number, rows: number, hPitch = labelWidth, vPitch = labelHeight): SheetSpec {
   const leftMargin = (pageWidth - labelWidth - (columns - 1) * hPitch) / 2
   const topMargin = (pageHeight - labelHeight - (rows - 1) * vPitch) / 2
   return { labelWidth, labelHeight, columns, rows, hPitch, vPitch, leftMargin, topMargin, pageWidth, pageHeight, thermal: false }
+}
+
+type Grid = [labelWidth: number, labelHeight: number, columns: number, rows: number, hPitch?: number, vPitch?: number]
+
+const letter = (...stock: Grid) => grid(PAGE_WIDTH_INCHES, PAGE_HEIGHT_INCHES, ...stock)
+
+const MM_PER_INCH = 25.4
+
+/** Measured in millimetres, and only converted once the grid is worked out. */
+function a4(...stock: Grid): SheetSpec {
+  const spec = grid(210, 297, ...stock)
+  for (const key of ['labelWidth', 'labelHeight', 'hPitch', 'vPitch', 'leftMargin', 'topMargin', 'pageWidth', 'pageHeight'] as const) {
+    spec[key] /= MM_PER_INCH
+  }
+  return spec
 }
 
 function thermal(width: number, height: number): SheetSpec {
@@ -51,6 +65,30 @@ export const AVERY = [
   { purpose: 'Name badge', spec: letter(3.375, 7 / 3, 2, 4, 3.75, 2.5), products: '5395 25395 42395 45395 48395 8395 85395 88395'.split(' ') },
   { purpose: 'Square', spec: letter(2, 2, 3, 4, 2.625, 31 / 12), products: '22806 22565 22816 22853 22960 5908 64503 64510'.split(' ') },
   { purpose: 'Full sheet', spec: letter(8.5, 11, 1, 1), products: '5165 15265 15665 18665 22512 48809 5265 5353 64506 8165 8255 8465 8665 95920'.split(' ') },
+  // A4, in millimetres. Sizes: https://www.avery.co.uk/template-<product> and avery-zweckform.com.
+  // Grids: LibreOffice's labels.xml, checked against https://www.labelplanet.co.uk/label-templates/.
+  { purpose: 'Address', spec: a4(63.5, 38.1, 3, 7, 66.04), products: ['L7160'] },
+  { purpose: 'Address', spec: a4(63.5, 33.86, 3, 8, 66.04), products: ['L7159'] },
+  { purpose: 'Address', spec: a4(63.5, 46.56, 3, 6, 66.04), products: ['L7161'] },
+  { purpose: 'Address', spec: a4(63.5, 71.97, 3, 4, 66.04), products: ['L7164'] },
+  { purpose: 'Address', spec: a4(99.06, 33.87, 2, 8, 101.6), products: ['L7162'] },
+  { purpose: 'Address', spec: a4(99.06, 38.1, 2, 7, 101.6), products: ['L7163'] },
+  { purpose: 'Address', spec: a4(99.06, 42.33, 2, 6, 101.6), products: ['L7177'] },
+  { purpose: 'Address', spec: a4(99.06, 57, 2, 5, 101.6), products: ['L7173'] },
+  { purpose: 'Return address', spec: a4(38.1, 21.17, 5, 13, 40.64), products: ['L7651'] },
+  { purpose: 'Shipping', spec: a4(99.06, 67.73, 2, 4, 101.6), products: ['L7165'] },
+  { purpose: 'Shipping', spec: a4(99.06, 93.13, 2, 3, 101.6), products: ['L7166'] },
+  { purpose: 'Shipping', spec: a4(99.06, 139, 2, 2, 101.6), products: ['L7169'] },
+  { purpose: 'Shipping · half sheet', spec: a4(199.6, 143.53, 1, 2), products: ['L7168'] },
+  { purpose: 'Shipping · half sheet', spec: a4(210, 148.5, 1, 2), products: ['3655'] },
+  { purpose: 'Ring binder', spec: a4(100, 30, 2, 9, 102.54), products: ['L7172'] },
+  { purpose: 'Lever arch file', spec: a4(200, 60, 1, 4), products: ['L7171'] },
+  { purpose: 'Multipurpose', spec: a4(45.72, 25.4, 4, 10, 48.26), products: ['L7654'] },
+  { purpose: 'Multipurpose', spec: a4(70, 36, 3, 8), products: ['3475'] },
+  { purpose: 'Multipurpose', spec: a4(70, 37.125, 3, 8), products: ['3474'] },
+  { purpose: 'Multipurpose', spec: a4(105, 74.25, 2, 4), products: ['3427'] },
+  { purpose: 'Full sheet', spec: a4(199.6, 289.05, 1, 1), products: ['L7167'] },
+  { purpose: 'Full sheet', spec: a4(210, 297, 1, 1), products: ['3478'] },
 ]
 
 export const SHEETS: Readonly<Record<string, SheetSpec>> = {
@@ -78,16 +116,32 @@ export function labelsPerPage(spec: SheetSpec): number {
   return spec.rows * spec.columns
 }
 
+export function isA4(spec: SheetSpec): boolean {
+  return spec.pageHeight === 297 / MM_PER_INCH
+}
+
 function formatInches(value: number): string {
   return value.toLocaleString('en-US', { maximumFractionDigits: 3 })
 }
 
-/** What to call the stock in a sentence: `Avery 5160`, or `4" × 6" thermal`. */
+/** Millimetres to one decimal place on A4, inches on everything else. */
+function dimensions(spec: SheetSpec): [string, string] {
+  const format = isA4(spec) ? (inches: number) => (inches * MM_PER_INCH).toLocaleString('en-US', { maximumFractionDigits: 1 }) : formatInches
+  return [format(spec.labelWidth), format(spec.labelHeight)]
+}
+
+/** The label's size as its packet gives it: `2.625" × 1"` or `63.5 × 38.1 mm`. */
+export function sheetSize(spec: SheetSpec): string {
+  const [w, h] = dimensions(spec)
+  return isA4(spec) ? `${w} × ${h} mm` : `${w}" × ${h}"`
+}
+
+/** What to call the stock in a sentence: `Avery 5160`, `Avery L7160 (A4)`, or `4" × 6" thermal`. */
 export function sheetName(sheetNumber: string): string {
   if (sheetNumber.startsWith('custom-')) return 'Custom sheet'
   const spec = sheetFor(sheetNumber)
 
-  return spec.thermal ? `${formatInches(spec.labelWidth)}" × ${formatInches(spec.labelHeight)}" thermal` : `Avery ${sheetNumber}`
+  return spec.thermal ? `${sheetSize(spec)} thermal` : `Avery ${sheetNumber}${isA4(spec) ? ' (A4)' : ''}`
 }
 
 /** For file names: `avery-5160` or `thermal-4x6`. */
@@ -98,10 +152,10 @@ export function sheetSlug(sheetNumber: string): string {
 export function describeSheet(sheetNumber: string): string {
   const spec = sheetFor(sheetNumber)
   if (spec.thermal) {
-    return `${formatInches(spec.labelWidth)}" × ${formatInches(spec.labelHeight)}"`
+    return sheetSize(spec)
   }
 
-  return `Avery ${sheetNumber} — ${formatInches(spec.labelWidth)}" × ${formatInches(spec.labelHeight)}" (${labelsPerPage(spec)} per page)`
+  return `${sheetName(sheetNumber)} — ${sheetSize(spec)} (${labelsPerPage(spec)} per page)`
 }
 
 /** Leave half an inch on each edge for cut marks and the printer's margins. */
@@ -110,20 +164,24 @@ export function fitsLetterProof(width: number, height: number): boolean {
 }
 
 function normalizeQuery(query: string): string {
-  return query.toLowerCase().replace(/avery|["″]|\bin(ches)?\b/g, '').replace(/[×✕]/g, 'x')
+  return query.toLowerCase().replace(/avery|["″]|\bin(ches)?\b|\ba4\b|mm\b/g, '').replace(/[×✕]/g, 'x').replace(/(\d),(\d)/g, '$1.$2')
     .replace(/[½⅓⅔¼¾⅜⅝⅞]/g, (c) => ' ' + (['1/2', '1/3', '2/3', '1/4', '3/4', '3/8', '5/8', '7/8']['½⅓⅔¼¾⅜⅝⅞'.indexOf(c)] ?? ''))
     .replace(/(?:(\d+)[ -]+)?(\d+)\/(\d+)/g, (_, whole, n, d) => formatInches(Number(whole ?? 0) + Number(n) / Number(d)))
-    .replace(/\s*x\s*/g, 'x').trim()
+    .replace(/\s*x\s*/g, 'x').replace(/\s+/g, ' ').trim()
 }
 
 /** One result per layout, selecting the product number the person actually entered. */
 export function findTemplates(query: string) {
   const term = normalizeQuery(query)
+  const a4Only = /\ba4\b|\dmm\b|\bmm\b/i.test(query)
   return AVERY.flatMap(({ purpose, spec, products }) => {
-    const w = formatInches(spec.labelWidth)
-    const h = formatInches(spec.labelHeight)
-    const product = products.find((id) => id === term) ?? products.find((id) => id.startsWith(term))
-    if (!product && !`${purpose.toLowerCase()} ${w}x${h} ${h}x${w} ${labelsPerPage(spec)}-up`.includes(term)) return []
+    if (a4Only && !isA4(spec)) return []
+    const [w, h] = dimensions(spec)
+    const known = (match: (id: string) => boolean) => products.find((id) => match(id.toLowerCase()) || match(id.replace('L', '')))
+    const product = known((id) => id === term) ?? known((id) => id.startsWith(term))
+    const text = `${normalizeQuery(purpose)} ${w}x${h} ${h}x${w} ${labelsPerPage(spec)}-up`
+    // Millimetres match from their first digit, so 1 × 2 inches is not found in 38.1 × 21.2 mm.
+    if (!product && !(isA4(spec) ? ` ${text}`.includes(` ${term}`) : text.includes(term))) return []
     return [{ sheet: product ?? products[0]!, spec, purpose }]
   })
 }
