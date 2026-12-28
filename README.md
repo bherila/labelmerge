@@ -8,10 +8,13 @@ label. Live at
   with addresses made for `/` still open it.
 - Paste rows from a spreadsheet, a CSV/TSV file, or address blocks separated by blank lines.
 - Choose **Return address labels** to design one label and repeat it
-  across 1–100 complete sheets. Type the address, choose the stock, check the preview, set
-  **Sheets**, then open or download the PDF. Sign in to save the design and stock together.
-  Quantity resets each time you open a design. The designer uses the same font and artwork
-  renderer as the single-label editor. Use Quick labels for more languages or a partial sheet.
+  across 1–100 sheets. Type the address, choose the stock, check the preview, set
+  **Sheets**, then open or download the PDF. If the first sheet is partly used, enter how many
+  labels are gone in **Skip labels on the first sheet**, counted left to right from the top; the
+  diagram shows them in gray. Later sheets are printed in full. Sign in to save the design and
+  stock together. Both numbers reset each time you open a design, and the skipped labels also
+  reset when you change the stock. The designer uses the same font and artwork renderer as the
+  single-label editor. Use Quick labels for more languages.
 - Choose **Custom paper** in the return address designer for other rectangular grids. Enter paper
   and label sizes, left and top margins, row and column counts, and gaps between labels in inches.
   Paper can be up to 24″ per side, with up to 24 rows and 24 columns (256 labels total).

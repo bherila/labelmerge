@@ -11,7 +11,7 @@ self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
           bytes: data.type === 'image'
             ? await imagePdf(data.pngs, data.width, data.height, data.letterProof, data.offset)
             : data.type === 'repeat'
-              ? await repeatPdf(data.png, data.sheet, data.count, data.offset)
+              ? await repeatPdf(data.png, data.sheet, data.count, data.offset, data.skip)
               : await calibrationPdf(sheetKey(data.sheet), returnSpec(data.sheet), data.offset),
           replacedLabels: [],
         }
