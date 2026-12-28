@@ -63,6 +63,13 @@ changes, replace the original with the carrier. PDF and PNG labels download in t
 format. Files can contain personal addresses. Disconnecting deletes the stored key and leaves
 saved copies in place. Revoke the key in Shippo to invalidate it there.
 
+To check the API without signing in or saving a connection, pipe a dedicated **test** key
+from your secret manager into `pnpm run check:shippo`. Keep the key out of arguments,
+shell history and the repository. The command only sends GET requests. It lists the first
+page of transactions and validates one supported label in memory. Output is limited to
+status, counts and file type. Exit code 0 means a file was verified, 2 means listing worked
+but the first page had no supported label, and 1 means the check failed. Live keys are refused.
+
 Apply migration `0006` before enabling the feature. Configure both optional Worker secrets below.
 The encryption key must be independent of sign-in secrets. Disconnect and revoke the Shippo key
 before rotating the encryption key or changing the owner. Reconnect afterwards. Loss of the

@@ -3,12 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { type Entry, type Op, applyOps, normalizeListSettings } from '../src/lib/entries'
 import { signInReturnPath } from '../src/lib/signIn'
+import { decodeZpl } from '../src/lib/upload'
+import { readZplFile } from '../src/lib/zplFile'
 import { seal } from '../worker/crypto'
 import { type Env, providerConfig } from '../worker/env'
 import { MAX_BODY_BYTES, readJson, safeReturnPath } from '../worker/http'
 import worker from '../worker/index'
 import { STATUS_FRESHNESS_SECONDS, type Session } from '../worker/session'
 import { pruneChanges } from '../worker/store'
+import { probeShippo } from '../worker/shippo'
 import { reconcileTombstones } from '../worker/tombstones'
 import { fakeD1 } from './d1'
 import { fakeKV } from './kv'
@@ -2014,11 +2017,13 @@ describe('personal Shippo connection', () => {
   const delivery = 'https://deliver.goshippo.com/example.zpl?Expires=4102444800&signature=private'
   let calls: { path: string, method: string | undefined, authorization: string | null, redirect?: string }[]
   let transaction: Record<string, unknown>
+  let refreshed: Record<string, unknown> | undefined
 
   beforeEach(() => {
     env.SHIPPO_ENCRYPTION_KEY = 'A'.repeat(43)
     env.SHIPPO_OWNER_SUBJECT = '42'
     calls = []
+    refreshed = undefined
     transaction = { object_id: id, object_created: '2026-01-05T00:00:00Z', status: 'SUCCESS', tracking_number: 'EXAMPLE',
       label_url: delivery, label_file_type: 'ZPLII', address: 'private' }
     const identityFetch = globalThis.fetch
@@ -2031,7 +2036,7 @@ describe('personal Shippo connection', () => {
       if (input === delivery.replace('.zpl', '.pdf')) return new Response('%PDF-example')
       if (url.hostname !== 'api.goshippo.com') throw new Error('unexpected network call')
       if (authorization !== `ShippoToken ${token}`) return new Response('private', { status: 401 })
-      if (url.pathname === '/transactions/' + id) return Response.json(transaction)
+      if (url.pathname === '/transactions/' + id) return Response.json(refreshed ?? transaction)
       return Response.json({ results: [transaction, { ...transaction, status: 'REFUNDED' }], next: 'https://other.example.test/' })
     })
   })
@@ -2039,6 +2044,35 @@ describe('personal Shippo connection', () => {
   function connect(cookie: string, value = token) {
     return call('/api/shippo', { cookie, method: 'PUT', body: JSON.stringify({ token: value }) })
   }
+
+  it('probes test labels without a connection, a live key or any identifying output', async () => {
+    expect(await probeShippo(token.replace('_test_', '_live_'))).toEqual({ status: 'test_key_required' })
+    expect(await probeShippo('')).toEqual({ status: 'test_key_required' })
+    expect(calls).toHaveLength(0)
+    expect(await probeShippo(token)).toEqual({ status: 'verified', successful: 1, supported: 1, format: 'zpl' })
+    expect(calls.map(({ path }) => path)).toEqual(['/transactions/?page=1&results=20', '/transactions/' + id, '/example.zpl?Expires=4102444800&signature=private'])
+    expect(calls.every(({ method, redirect }) => method === 'GET' && redirect === 'error')).toBe(true)
+    expect(calls.at(-1)?.authorization).toBeNull()
+    expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
+  })
+
+  it('rejects a valid download if the file type changed since listing, like the viewer', async () => {
+    refreshed = { ...transaction, label_url: delivery.replace('.zpl', '.pdf'), label_file_type: 'PDF_4x6' }
+    expect(await probeShippo(token)).toEqual({ status: 'download_failed' })
+    expect(calls).toHaveLength(3)
+    expect(calls.at(-1)?.authorization).toBeNull()
+  })
+
+  it('distinguishes a successful list from a verified download and redacts failures', async () => {
+    transaction.label_url = 'https://other.example.test/example.zpl'
+    expect(await probeShippo(token)).toEqual({ status: 'listed_only', successful: 1, supported: 0 })
+    expect(calls).toHaveLength(1)
+    transaction.label_url = delivery.replace('4102444800', '1')
+    expect(await probeShippo(token)).toEqual({ status: 'download_failed' })
+    expect(await probeShippo(token + 'refused')).toEqual({ status: 'key_refused' })
+    vi.stubGlobal('fetch', () => { throw new Error(delivery) })
+    expect(await probeShippo(token)).toEqual({ status: 'request_failed' })
+  })
 
   it('keeps ciphertext only, limits data returned, pages by number and sends the key only to the API', async () => {
     const cookie = await sessionFor()
@@ -2062,6 +2096,27 @@ describe('personal Shippo connection', () => {
     expect((await call('/api/shippo', { cookie, method: 'DELETE' })).status).toBe(204)
     expect(await env.DB.prepare('SELECT * FROM shippo_connections').first()).toBeNull()
     expect((await call('/api/shippo/labels', { cookie })).status).toBe(409)
+  })
+
+  it('keeps a private edited ZPL copy after disconnect without changing the original', async () => {
+    const cookie = await sessionFor()
+    const { labels } = await (await connect(cookie)).json() as { labels: { id: string }[] }
+    const original = () => call('/api/shippo/labels/' + labels[0]!.id, { cookie })
+    const source = decodeZpl(new Uint8Array(await (await original()).arrayBuffer()))
+    const edited = source.zpl.replace('Example', 'Private copy')
+    expect(readZplFile(edited)?.labels).toHaveLength(1)
+    const design = { v: 1, kind: 'zpl', zpl: edited, bytes: source.bytes, density: 8, width: 4, height: 6, leaveOut: true }
+    const saved = await saveLabel(cookie, { design })
+    expect(saved.status).toBe(201)
+    const { label } = await saved.json() as { label: { id: string } }
+    expect(await (await original()).text()).toBe(zpl)
+    expect((await call('/api/shippo', { cookie, method: 'DELETE' })).status).toBe(204)
+    const path = '/api/labels/' + label.id
+    expect(await (await call(path, { cookie })).json()).toMatchObject({ label: { design } })
+    provider.status = { contract_version: 1, active: true, subject: '7', credential_version: 1, recovery_epoch: 1 }
+    const other = await sessionFor({ sub: '7', cv: 1 })
+    expect((await call(path, { cookie: other })).status).toBe(404)
+    expect(calls.every(({ method }) => method === 'GET')).toBe(true)
   })
 
   it('passes original PDFs through as downloads and refuses mislabeled files', async () => {

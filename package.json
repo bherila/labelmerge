@@ -13,6 +13,7 @@
     "preview": "vite build && vite preview",
     "type-check": "tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json && tsc -p tsconfig.test.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
+    "check:shippo": "node scripts/check-shippo.mjs",
     "test:browser": "playwright test",
     "db:migrate:local": "wrangler d1 migrations apply labelmerge --local",
     "db:migrate:remote": "wrangler d1 migrations apply labelmerge --remote",
