@@ -89,3 +89,27 @@ describe('placeLabel', () => {
     expect(centred.lines[0]!.top).toBeGreaterThan(top.lines[0]!.top)
   })
 })
+
+describe('Letter grids', () => {
+  it('includes the centre gutter and keeps fractional row pitch through the last label', () => {
+    for (const sheet of ['5161', '5162', '5163', '5164', '48163']) {
+      const job = buildJob('Example', { ...DEFAULT_SETTINGS, sheet })
+      const first = placeLabel(['Example'], 0, job, measure)
+      const last = placeLabel(['Example'], 2 * job.spec.rows - 1, job, measure)
+      expect(first.left).toBeCloseTo(0.15625, 6)
+      expect(last.left).toBeCloseTo(4.34375, 6)
+      expect(last.top + last.height).toBeCloseTo(sheet === '5162' ? 11 - 5 / 6 : 10.5, 6)
+    }
+  })
+
+  it('fits four lines on a half-inch label and rejects impossible margins or line counts', () => {
+    const settings = { ...DEFAULT_SETTINGS, sheet: '5167', skip: 79, copies: 2 }
+    const lines = ['One', 'Two', 'Three', 'Four']
+    const job = buildJob(lines.join('\n'), { ...settings, parserMode: 'blocks' })
+    expect(job.pageCount).toBe(2)
+    const placed = placeLabel(lines, 79, job, measure)
+    expect(placed.lines[3]!.top + placed.lineHeight).toBeLessThanOrEqual(10.5)
+    expect(buildJob('A', { ...settings, horizontalMargin: 1 }).error).toMatch(/horizontal/)
+    expect(buildJob('A\nB\nC\nD\nE', { ...settings, parserMode: 'blocks' }).error).toMatch(/too tall/)
+  })
+})

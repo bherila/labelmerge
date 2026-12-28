@@ -1,6 +1,6 @@
-import { calibrationPdf, imagePdf, labelsPdf } from './pdf'
+import { calibrationPdf, imagePdf, labelsPdf, repeatPdf } from './pdf'
 import type { PdfRequest, PdfResponse } from './renderPdf'
-import { sheetFor } from './sheets'
+import { returnSpec, sheetKey } from './returnSheet'
 import { loadNotoSans } from './unicodeFonts'
 
 self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
@@ -10,7 +10,9 @@ self.onmessage = async ({ data }: MessageEvent<PdfRequest>) => {
       : {
           bytes: data.type === 'image'
             ? await imagePdf(data.pngs, data.width, data.height, data.letterProof, data.offset)
-            : await calibrationPdf(data.sheet, sheetFor(data.sheet), data.offset),
+            : data.type === 'repeat'
+              ? await repeatPdf(data.png, data.sheet, data.count, data.offset)
+              : await calibrationPdf(sheetKey(data.sheet), returnSpec(data.sheet), data.offset),
           replacedLabels: [],
         }
     self.postMessage(result, { transfer: [result.bytes.buffer] })

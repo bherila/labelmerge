@@ -150,7 +150,7 @@ export function SaveLabelForm({ saving, returnTo, blocked = null }: { saving: Re
       >
         <label className="min-w-0 grow text-sm">
           Label name
-          <input className={field} maxLength={MAX_NAME_LENGTH} value={name} placeholder="Garage box 1" onChange={(event) => setName(event.target.value)} />
+          <input className={field} maxLength={MAX_NAME_LENGTH} value={name} placeholder="My label" onChange={(event) => setName(event.target.value)} />
         </label>
         {me?.user && (
           <button type="submit" className={primaryButton} disabled={busy || !dirty || name.trim() === '' || blocked !== null}>

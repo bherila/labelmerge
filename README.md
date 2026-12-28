@@ -7,7 +7,31 @@ label. Live at
 - The home page (`/`) has a small working demo. The tool itself, **Quick labels**, is at `/quick`; links
   with addresses made for `/` still open it.
 - Paste rows from a spreadsheet, a CSV/TSV file, or address blocks separated by blank lines.
-- Supported sheets: Avery 5160/8160, 5161/8161, 5162/8162, 5163/8163/48163 and 5164 (US Letter).
+- Choose **Return address labels** to design one label and repeat it
+  across 1–100 complete sheets. Type the address, choose the stock, check the preview, set
+  **Sheets**, then open or download the PDF. Sign in to save the design and stock together.
+  Quantity resets each time you open a design. The designer uses the same font and artwork
+  renderer as the single-label editor. Use Quick labels for more languages or a partial sheet.
+- Choose **Custom paper** in the return address designer for other rectangular grids. Enter paper
+  and label sizes, left and top margins, row and column counts, and gaps between labels in inches.
+  Paper can be up to 24″ per side, with up to 24 rows and 24 columns (256 labels total).
+  Labels can be 0.5–8.5″ wide and 0.5–12″ tall.
+- **Find an Avery template** searches US Letter layouts by product number, dimensions or use.
+  The [Avery template catalog](https://www.avery.com/templates) lists compatible products.
+  The same stock numbers work in Quick labels, saved lists and the MCP tools. `sheets_list`
+  includes each product’s template family, grid and link to the designer.
+
+  | Use | Avery template families (labels per sheet) |
+  | --- | --- |
+  | Address | 5160 (30), 5161 (20), 5162 (14) |
+  | Return address | 5167 (80), 5195 (60) |
+  | Shipping | 5163 (10), 5164 (6), 5168 (4, portrait), 5126 (2) |
+  | File folders, name badges, squares, full sheets | 5266 (30), 5395 (8), 22806 (12), 5165 (1) |
+
+  Print a calibration sheet at **100% / Actual size** on plain paper and check all four corners
+  against your stock. Recheck old printer offsets for the 5161–5164 families. The second column
+  now includes the 3/16″ gutter and fractional row heights keep their full precision.
+  Full-width stock may extend beyond the printer’s printable area.
 - **Thermal labels** from 2.25" × 1.25" to 4" × 6": download ZPL for Zebra-compatible printers, or
   a PDF with one label per page. The preview is drawn from the ZPL itself.
 - **Single labels**: a visual editor for one-off labels such as storage boxes. Place text, Code 128

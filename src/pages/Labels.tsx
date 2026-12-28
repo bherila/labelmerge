@@ -41,6 +41,7 @@ export function Labels() {
         <h1 className="text-xl font-semibold">Single labels</h1>
         <div className="flex flex-wrap gap-2">
           <Link to="/labels/upload" className={button}><Upload className="size-4" aria-hidden />Upload ZPL</Link>
+          <Link to="/labels/new?mode=return" className={button}>Return address labels</Link>
           <Link to="/labels/new" className={primaryButton}><Plus className="size-4" aria-hidden />New label</Link>
         </div>
       </div>

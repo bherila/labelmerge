@@ -1573,6 +1573,16 @@ function saveLabel(cookie: string, body: Record<string, unknown> = {}): Promise<
 }
 
 describe('saved labels', () => {
+  it('keeps the sheet with a saved design and rejects mismatched layout dimensions', async () => {
+    const cookie = await sessionFor()
+    const design = { ...DESIGN, height: 2, returnSheet: '48163' }
+    const response = await saveLabel(cookie, { design })
+    expect(response.status).toBe(201)
+    const { label } = await response.json() as { label: { id: string } }
+    expect(await (await call(`/api/labels/${label.id}`, { cookie })).json()).toMatchObject({ label: { design } })
+    expect((await saveLabel(cookie, { design: { ...design, returnSheet: '5167' } })).status).toBe(422)
+  })
+
   it('saves, lists, changes and deletes a label', async () => {
     const cookie = await sessionFor()
     const created = await saveLabel(cookie, { name: '  Garage   box ' })
@@ -1867,6 +1877,17 @@ describe('agent access (OAuth and MCP)', () => {
 
     // A tool outside the grant cannot be called by name either.
     expect((await tool(accessToken, 'lists_share', { id: crypto.randomUUID(), email: 'sam@example.test', role: 'viewer' })).isError).toBe(true)
+  })
+
+  it('lists compatible stock with its designer link and accepts a last-slot start on a return sheet', async () => {
+    const { accessToken } = await connect(['lists:read', 'lists:write'])
+    const catalog = await tool(accessToken, 'sheets_list')
+    expect(catalog.structuredContent!.sheets).toContainEqual(expect.objectContaining({
+      sheet: '8167', template: '5167', purpose: 'Return address', columns: 4, rows: 20, perPage: 80,
+      designerUrl: expect.stringContaining('/labels/new?mode=return&sheet=8167'),
+    }))
+    const quick = await tool(accessToken, 'labels_quick_link', { addresses: [{ lines: ['Example'] }], settings: { sheet: '8167', skip: 79 } })
+    expect(quick.isError).not.toBe(true)
   })
 
   it('imports a list the website then shows, and links to print it', async () => {
